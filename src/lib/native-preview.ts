@@ -19,16 +19,6 @@ export function isNativePreviewPage(url: string): boolean {
   return new URL(url).searchParams.get("xzzdpro-native") === "1"
 }
 
-/**
- * @param url Page URL.
- * @returns The same URL with the native flag, so the extension leaves it unmodified.
- */
-export function nativeCurrentPageUrl(url: string): string {
-  const parsed = new URL(url)
-  parsed.searchParams.set("xzzdpro-native", "1")
-  return parsed.href
-}
-
 // Request a fresh school-issued URL; preview links must not be cached.
 /**
  * Asks the course site for the preview URL of a file inside an activity.

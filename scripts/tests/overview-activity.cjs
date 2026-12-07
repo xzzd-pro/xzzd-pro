@@ -135,7 +135,7 @@ test("recent files are newest first, fall back to activity time, skip unstarted,
   )
   assert.equal(
     files[0].link,
-    "https://courses.zju.edu.cn/course/7/learning-activity?xzzdpro-native=1#/12"
+    "https://courses.zju.edu.cn/course/7/courseware?section=12&file=4#/"
   )
   assert.equal(files.at(-1).time, null)
   assert.equal(o.recentUploads(activities, 7, 2).length, 2)

@@ -35,6 +35,19 @@ test("full-width separators and stray spaces are accepted", () => {
   ])
 })
 
+test("hyphen ranges are expanded, with or without spaces", () => {
+  assert.deepEqual(formatClassTimes("周一第3-5节"), ["周一 3–5 节"])
+  assert.deepEqual(formatClassTimes("周一第3 - 5节"), ["周一 3–5 节"])
+  assert.deepEqual(formatClassTimes("周二第1-2,4节"), ["周二 1–2,4 节"])
+})
+
+test("implausible periods are kept as written", () => {
+  assert.deepEqual(formatClassTimes("周一第0节"), ["周一第0节"])
+  assert.deepEqual(formatClassTimes("周一第5-3节"), ["周一第5-3节"])
+  assert.deepEqual(formatClassTimes("周一第1-99节"), ["周一第1-99节"])
+  assert.deepEqual(formatClassTimes("周一第-节"), ["周一第-节"])
+})
+
 test("text that is not a weekday slot is kept as written", () => {
   assert.deepEqual(formatClassTimes("教学班一"), ["教学班一"])
   assert.deepEqual(formatClassTimes(""), [])

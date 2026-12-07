@@ -99,6 +99,13 @@ test("a different signed-in name, an expired entry or refresh looks it up again"
   })
   assert.equal(await other.getCurrentUserId(), "42")
 
+  // Saved without a name while the page now shows one: cannot be trusted.
+  const unnamed = load({
+    stored: { id: "7", savedAt: Date.now() },
+    pageName: "李四"
+  })
+  assert.equal(await unnamed.getCurrentUserId(), "42")
+
   const expired = load({ stored: { id: "7", savedAt: Date.now() - 31 * DAY } })
   assert.equal(await expired.getCurrentUserId(), "42")
 

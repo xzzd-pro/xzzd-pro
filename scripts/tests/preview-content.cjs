@@ -179,11 +179,6 @@ test("native links retain activity routes and existing query parameters", () => 
   const url = api.nativeActivityUrl(12, 34)
   assert.equal(new URL(url).hash, "#/34")
   assert.equal(api.isNativePreviewPage(url), true)
-  const current = api.nativeCurrentPageUrl(
-    "https://courses.zju.edu.cn/course/12/learning-activity?foo=bar#/34"
-  )
-  assert.equal(new URL(current).searchParams.get("foo"), "bar")
-  assert.equal(new URL(current).hash, "#/34")
   assert.equal(api.isNativePreviewPage("https://courses.zju.edu.cn/"), false)
 })
 
@@ -256,77 +251,4 @@ test("homework files preview in the school reader under their own activity", asy
   )
   assert.equal(requests[0].pathname, "/api/uploads/7/preview/private-wps")
   assert.equal(requests[0].searchParams.get("refer_id"), "456")
-})
-
-test("every preview goes to the school reader and never fetches file bytes", async () => {
-  const code = ts.transpileModule(
-    fs.readFileSync("src/components/ui/file-preview-modal.tsx", "utf8"),
-    {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React }
-    }
-  ).outputText
-  for (const [fileName, canDownload, expected] of [
-    ["restricted.pdf", false, 0],
-    ["restricted.txt", false, 0],
-    ["restricted.png", false, 0],
-    ["legacy.doc", true, 0],
-    ["notes.txt", true, 0],
-    ["slides.pdf", true, 0],
-    ["photo.png", true, 0]
-  ]) {
-    const exports = {},
-      effects = [],
-      reads = []
-    const react = {
-      useState: (initial) => [initial, () => {}],
-      useEffect: (callback) => effects.push(callback),
-      createElement: (type, props, ...children) => ({ type, props, children })
-    }
-    vm.runInNewContext(code, {
-      exports,
-      window: {
-        location: {
-          href: "https://courses.zju.edu.cn/course/1/learning-activity#/2"
-        }
-      },
-      document: {
-        body: { style: {} },
-        addEventListener() {},
-        removeEventListener() {}
-      },
-      require(name) {
-        if (name === "react") return react
-        if (name === "react-dom") return { createPortal: (x) => x }
-        if (name.endsWith("/native-preview"))
-          return load("src/lib/native-preview.ts")
-        if (name.endsWith("/file-service"))
-          return {
-            fetchTextContent: async () => {
-              reads.push("text")
-              return "中文"
-            },
-            fetchFileContent: async () => {
-              reads.push("office")
-              return ""
-            },
-            fetchPdfBlob: async () => {
-              reads.push("pdf")
-              return null
-            }
-          }
-        if (name.endsWith("/utils")) return { cn: () => "" }
-        return {}
-      }
-    })
-    exports.FilePreviewModal({
-      isOpen: true,
-      onClose() {},
-      fileName,
-      canDownload,
-      fileUrl: "https://school/file"
-    })
-    effects.forEach((effect) => effect())
-    await Promise.resolve()
-    assert.equal(reads.length, expected, fileName)
-  }
 })

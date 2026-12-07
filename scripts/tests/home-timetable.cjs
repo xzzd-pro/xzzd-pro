@@ -17,12 +17,16 @@ function harness() {
     querySelector: () => detail
   }
   const window = new EventTarget()
-  window.open = () => ({
-    closed: false,
-    close() {
-      this.closed = true
+  const opened = []
+  window.open = (url) => (
+    opened.push(url),
+    {
+      closed: false,
+      close() {
+        this.closed = true
+      }
     }
-  })
+  )
   let bound = false
   const source =
     fs.readFileSync(
@@ -65,8 +69,10 @@ function harness() {
         }
       if (name === "@plasmohq/messaging")
         return {
-          sendToBackground: () =>
-            new Promise((resolve, reject) => sends.push({ resolve, reject }))
+          sendToBackground: (message) =>
+            new Promise((resolve, reject) =>
+              sends.push({ resolve, reject, body: message.body })
+            )
         }
       if (name === "@/features/home/home-summary")
         return {
@@ -99,22 +105,29 @@ function harness() {
     errors,
     detail,
     window,
-    stats
+    stats,
+    opened
   }
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve))
-test("homepage polling is single flight and stops on service errors", async () => {
+test("an expired login waits for the user, then polling is single flight and stops on service errors", async () => {
   const h = harness(),
     first = h.load("123")
   assert.equal(h.load("123"), first)
   assert.equal(h.sends.length, 1)
   h.sends[0].resolve({ status: "login_required" })
   await first
+  // No login tab and no polling until the user asks to sign in.
+  assert.equal(h.opened.length, 0)
+  assert.equal(h.intervals.size, 0)
+  h.detail.onclick()
+  assert.equal(h.opened.length, 1)
   assert.equal(h.intervals.size, 1)
   const poll = [...h.intervals][0]
   poll()
   poll()
   assert.equal(h.sends.length, 2)
+  assert.equal(h.sends[1].body.force, true)
   h.sends[1].resolve({ status: "error", message: "服务不可用" })
   await tick()
   assert.equal(h.intervals.size, 0)

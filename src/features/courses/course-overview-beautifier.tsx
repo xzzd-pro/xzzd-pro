@@ -325,7 +325,7 @@ export function renderRecentBody(
         .join(" · ")
       return `
       <li class="overview-row">
-        <a class="overview-row-main" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">
+        <a class="overview-row-main" href="${escapeHtml(item.link)}">
           <span class="overview-row-title">${escapeHtml(item.name)}</span>
           ${meta ? `<span class="overview-row-meta">${escapeHtml(meta)}</span>` : ""}
         </a>

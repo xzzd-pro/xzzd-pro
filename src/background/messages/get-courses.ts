@@ -1,10 +1,17 @@
 import type { PlasmoMessaging } from "@plasmohq/messaging"
 
+import { storage } from "@/lib/storage"
+
 import {
   checkTimetableResponse,
   performBackgroundLogin,
   TimetableRequestError
 } from "../timetable-access"
+import {
+  getCachedTimetable,
+  type FreshTimetableResult,
+  type TimetableResult
+} from "../timetable-cache"
 
 const API_URL = "https://zdbk.zju.edu.cn/jwglxt/kbcx/xskbcx_cxXsKb.html"
 const DEFAULT_GNMKDM = "N253508"
@@ -680,7 +687,9 @@ async function fetchTimetable(studentId: string) {
   return primaryData
 }
 
-async function getTimetableResponse(studentId: string) {
+async function getTimetableResponse(
+  studentId: string
+): Promise<FreshTimetableResult> {
   try {
     return { status: "ok", data: await fetchTimetable(studentId) }
   } catch (error) {
@@ -716,22 +725,27 @@ async function getTimetableResponse(studentId: string) {
   }
 }
 
-const pendingRequests = new Map<
-  string,
-  Promise<Awaited<ReturnType<typeof getTimetableResponse>>>
->()
+const pendingRequests = new Map<string, Promise<TimetableResult>>()
 /**
- * Returns the student's timetable from the academic system.
- * Request body: `{ studentId }`. Concurrent requests for the same student share one fetch.
+ * Returns the student's timetable, from a recent cached copy when possible.
+ * Request body: `{ studentId, force? }`; `force` skips the 12-hour reuse of the
+ * cached copy. Concurrent requests for the same student share one fetch.
  */
 const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
   const studentId = sanitizeStudentId(req.body?.studentId)
-  let pending = pendingRequests.get(studentId)
+  const force = req.body?.force === true
+  const key = `${studentId}|${force}`
+  let pending = pendingRequests.get(key)
   if (!pending) {
-    pending = getTimetableResponse(studentId).finally(() =>
-      pendingRequests.delete(studentId)
-    )
-    pendingRequests.set(studentId, pending)
+    const term = getTermContext()
+    pending = getCachedTimetable({
+      studentId,
+      term: `${term.xnm}|${term.xqm}`,
+      fetchFresh: () => getTimetableResponse(studentId),
+      store: storage,
+      force
+    }).finally(() => pendingRequests.delete(key))
+    pendingRequests.set(key, pending)
   }
   res.send(await pending)
 }

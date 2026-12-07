@@ -1,8 +1,22 @@
-import { nativeActivityUrl } from "@/lib/native-preview"
 import { TODO_TYPE_NAMES, todoActivityUrl } from "@/shared/api/todos"
 import type { ApiTodoData, CoursewareActivity } from "@/types"
 
 const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Builds the beautified courseware page URL targeting a specific section (and optionally a file).
+ */
+export function coursewareSectionUrl(
+  courseId: number | string,
+  activityId: number | string,
+  fileId?: number | string
+): string {
+  const query =
+    fileId === undefined
+      ? `section=${encodeURIComponent(activityId)}`
+      : `section=${encodeURIComponent(activityId)}&file=${encodeURIComponent(fileId)}`
+  return `https://courses.zju.edu.cn/course/${encodeURIComponent(courseId)}/courseware?${query}#/`
+}
 
 export interface PendingItem {
   id: number
@@ -83,7 +97,7 @@ export function recentUploads(
         id: upload.id,
         name: upload.name || "未命名文件",
         activityTitle: activity.title || "",
-        link: nativeActivityUrl(courseId, activity.id),
+        link: coursewareSectionUrl(courseId, activity.id, upload.id),
         time:
           parseDate(upload.created_at) ??
           parseDate(activity.created_at) ??

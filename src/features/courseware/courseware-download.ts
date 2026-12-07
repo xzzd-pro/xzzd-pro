@@ -15,10 +15,18 @@ interface DownloadCoursewareZipOptions {
   onProgress?: (completed: number, total: number) => void
 }
 
+export interface CoursewareZipResult {
+  downloadedCount: number
+  failedFiles: string[]
+}
+
 interface FetchFileResponse {
   dataUri?: string
   error?: string
 }
+
+const DIRECT_FETCH_TIMEOUT_MS = 60_000
+const BACKGROUND_FETCH_TIMEOUT_MS = 65_000
 
 function sanitizePathSegment(value: string): string {
   const sanitized = value
@@ -105,25 +113,77 @@ function triggerBlobDownload(blob: Blob, fileName: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-async function fetchFileBytesDirect(url: string): Promise<Uint8Array> {
-  const response = await fetch(url, {
-    credentials: "include"
-  })
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs / 1000}s`))
+    }, timeoutMs)
 
-  if (!response.ok) {
-    throw new Error(
-      `Direct fetch failed: ${response.status} ${response.statusText}`
+    promise.then(
+      (value) => {
+        globalThis.clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        globalThis.clearTimeout(timer)
+        reject(error)
+      }
     )
-  }
+  })
+}
 
-  return new Uint8Array(await response.arrayBuffer())
+async function fetchFileBytesDirect(url: string): Promise<Uint8Array> {
+  const controller = new AbortController()
+  const timer = globalThis.setTimeout(
+    () => controller.abort(),
+    DIRECT_FETCH_TIMEOUT_MS
+  )
+
+  try {
+    // Use same-origin credentials so courses.zju.edu.cn receives cookies on the
+    // initial request, while cross-origin CDN redirects drop credentials and match
+    // `Access-Control-Allow-Origin: *` without failing CORS.
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      signal: controller.signal
+    })
+
+    if (!response.ok) {
+      throw new Error(
+        `Direct fetch failed: ${response.status} ${response.statusText}`
+      )
+    }
+
+    return new Uint8Array(await response.arrayBuffer())
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(
+        `Direct fetch timed out after ${DIRECT_FETCH_TIMEOUT_MS / 1000}s`
+      )
+    }
+    throw error
+  } finally {
+    globalThis.clearTimeout(timer)
+  }
 }
 
 async function fetchFileBytesViaBackground(url: string): Promise<Uint8Array> {
-  const response = (await sendToBackground({
-    name: "fetch-file",
-    body: { url }
-  } as any)) as FetchFileResponse
+  const response = (await withTimeout(
+    sendToBackground({
+      name: "fetch-file",
+      body: { url }
+    } as any),
+    BACKGROUND_FETCH_TIMEOUT_MS,
+    "Background fetch"
+  )) as FetchFileResponse | undefined
+
+  if (!response) {
+    throw new Error("No response from background")
+  }
 
   if (response.error) {
     throw new Error(response.error)
@@ -150,14 +210,16 @@ async function fetchFileBytes(url: string): Promise<Uint8Array> {
 
 /**
  * Downloads the downloadable files one by one and saves them as a single zip archive.
+ * Individual file failures are skipped so remaining files can still be packaged.
  * @param options Archive name, files to include and a progress callback (completed, total).
+ * @returns Counts of downloaded files and names of any files that failed.
  * @throws If none of the files can be downloaded.
  */
 export async function downloadCoursewareZip({
   archiveName,
   entries,
   onProgress
-}: DownloadCoursewareZipOptions): Promise<void> {
+}: DownloadCoursewareZipOptions): Promise<CoursewareZipResult> {
   const downloadableEntries = entries.filter((entry) => entry.file.canDownload)
   if (downloadableEntries.length === 0) {
     throw new Error("No downloadable courseware files")
@@ -165,16 +227,31 @@ export async function downloadCoursewareZip({
 
   const zipEntries: Zippable = {}
   const usedPaths = new Map<string, number>()
+  const failedFiles: string[] = []
   let completed = 0
+  let downloadedCount = 0
 
   for (const entry of downloadableEntries) {
-    const zipPath = buildZipPath(entry, usedPaths)
-    zipEntries[zipPath] = [
-      await fetchFileBytes(entry.file.downloadUrl),
-      { level: compressionLevelFor(zipPath) }
-    ]
-    completed += 1
-    onProgress?.(completed, downloadableEntries.length)
+    try {
+      const bytes = await fetchFileBytes(entry.file.downloadUrl)
+      const zipPath = buildZipPath(entry, usedPaths)
+      zipEntries[zipPath] = [bytes, { level: compressionLevelFor(zipPath) }]
+      downloadedCount += 1
+    } catch (error) {
+      failedFiles.push(entry.file.name)
+      console.error("XZZDPRO: failed to download courseware file", {
+        name: entry.file.name,
+        url: entry.file.downloadUrl,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      completed += 1
+      onProgress?.(completed, downloadableEntries.length)
+    }
+  }
+
+  if (downloadedCount === 0) {
+    throw new Error("All courseware file downloads failed")
   }
 
   const zipped = zipSync(zipEntries)
@@ -182,4 +259,6 @@ export async function downloadCoursewareZip({
     new Blob([zipped], { type: "application/zip" }),
     ensureZipName(archiveName)
   )
+
+  return { downloadedCount, failedFiles }
 }

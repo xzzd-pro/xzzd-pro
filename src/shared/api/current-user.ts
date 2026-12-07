@@ -35,8 +35,9 @@ function isUsableCache(value: unknown, now: number): value is CachedUserId {
     typeof cached.savedAt === "number" &&
     now - cached.savedAt >= 0 &&
     now - cached.savedAt < MAX_AGE_MS &&
-    // A different signed-in name means the cached id belongs to someone else.
-    !(pageUserName && cached.name && cached.name !== pageUserName)
+    // When the site shows who is signed in, the entry must have been saved
+    // for that name; an entry saved without a name cannot be trusted then.
+    !(pageUserName && cached.name !== pageUserName)
   )
 }
 

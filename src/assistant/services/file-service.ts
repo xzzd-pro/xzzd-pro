@@ -6,22 +6,6 @@ import workerUrl from "url:pdfjs-dist/build/pdf.worker.min.mjs"
 import { fetchBlob } from "./file-fetch"
 import { decodeText } from "./text-decode"
 
-/**
- * Downloads a text file and decodes it.
- * @param url File URL.
- * @returns Decoded text.
- * @throws If the server returns an HTML page instead of the file.
- */
-export async function fetchTextContent(url: string): Promise<string> {
-  const blob = await fetchBlob(url)
-  if (blob.type.toLowerCase().includes("text/html")) {
-    throw new Error(
-      "服务器返回了网页而非文本文件，请确认登录状态或使用原生页面查看。"
-    )
-  }
-  return parseText(blob)
-}
-
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
 const DEFAULT_PDF_IMAGE_MAX_PAGES = 6

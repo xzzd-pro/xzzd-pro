@@ -132,12 +132,70 @@ function generateCourseUrl(item: ApiCourseData): string {
 function renderCoursesReact(
   container: HTMLElement,
   courses: TodayCourse[],
-  loading: boolean = false
+  loading: boolean = false,
+  notice?: React.ReactNode
 ) {
   if (!coursesRoot) {
     coursesRoot = createRoot(container)
   }
-  coursesRoot.render(<TodayCoursesPanel courses={courses} loading={loading} />)
+  coursesRoot.render(
+    <TodayCoursesPanel courses={courses} loading={loading} notice={notice} />
+  )
+}
+
+function formatSavedAt(savedAt: number): string {
+  const date = new Date(savedAt)
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
+}
+
+// Shown under a cached timetable that could not be refreshed.
+function renderStaleNotice(
+  studentId: string,
+  savedAt: number,
+  reason: "login_required" | "error"
+): React.ReactNode {
+  return (
+    <p className="mt-2 text-xs text-muted-foreground">
+      课表更新于 {formatSavedAt(savedAt)}
+      {reason === "login_required" ? (
+        <>
+          ，教务网登录已失效。
+          <button
+            type="button"
+            className="ml-1 text-primary underline-offset-2 hover:underline"
+            onClick={() => startLogin(studentId)}>
+            登录更新
+          </button>
+        </>
+      ) : (
+        "，暂时无法连接教务网。"
+      )}
+    </p>
+  )
+}
+
+/**
+ * Opens the academic system's login page and refreshes the timetable every
+ * few seconds until it loads or the login tab is closed.
+ * @param studentId Student id for the timetable.
+ */
+function startLogin(studentId: string) {
+  if (!loginWindow || loginWindow.closed) {
+    loginWindow = window.open(
+      "https://zdbk.zju.edu.cn/jwglxt/xtgl/login_slogin.html",
+      "_blank"
+    )
+  }
+  if (pollingInterval) return
+  // Each poll can fan out into several ZDBK requests; keep it slow and
+  // skip it while the tab is in the background to avoid 901 rejections.
+  pollingInterval = setInterval(() => {
+    if (document.hidden) return
+    // One last attempt after the login tab is closed, then stop.
+    if (!loginWindow || loginWindow.closed) stopLoginPolling()
+    loadAndRenderCourses(studentId, true)
+  }, LOGIN_POLL_INTERVAL_MS)
 }
 
 // Render login prompt (fallback HTML for login flow)
@@ -162,14 +220,7 @@ function renderLoginPrompt(container: HTMLElement, studentId: string) {
 
   const btn = container.querySelector("#login-btn")
   if (btn) {
-    ;(btn as HTMLElement).onclick = () => {
-      if (!loginWindow || loginWindow.closed) {
-        loginWindow = window.open(
-          "https://zdbk.zju.edu.cn/jwglxt/xtgl/login_slogin.html",
-          "_blank"
-        )
-      }
-    }
+    ;(btn as HTMLElement).onclick = () => startLogin(studentId)
   }
 }
 
@@ -182,7 +233,7 @@ function stopLoginPolling() {
   pollingInterval = null
 }
 
-function loadAndRenderCourses(studentId: string): Promise<void> {
+function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
   if (pageSuspended) return Promise.resolve()
   if (pendingCourseLoad) return pendingCourseLoad
   const container = queryElement(".today-courses-card .courses-list-container")
@@ -216,7 +267,7 @@ function loadAndRenderCourses(studentId: string): Promise<void> {
       { signal: binding.signal }
     )
   }
-  pendingCourseLoad = loadAndRenderCoursesOnce(studentId, pageGeneration)
+  pendingCourseLoad = loadAndRenderCoursesOnce(studentId, pageGeneration, force)
     .catch((error) => {
       if (!pageSuspended && container.isConnected) {
         console.error("XZZDPRO: Failed to render timetable", error)
@@ -232,8 +283,13 @@ function loadAndRenderCourses(studentId: string): Promise<void> {
  * Fetches the timetable (through the background script) and the course list in parallel, matches today's classes to courses, and renders them. On failure, shows the reason in the panel.
  * @param studentId Student id for the timetable.
  * @param generation Load counter; results of an older load are ignored.
+ * @param force Ask the academic system even when a recent cached timetable exists.
  */
-async function loadAndRenderCoursesOnce(studentId: string, generation: number) {
+async function loadAndRenderCoursesOnce(
+  studentId: string,
+  generation: number,
+  force = false
+) {
   console.log("XZZDPRO: Starting course data fetch...")
 
   const container = queryElement(".today-courses-card .courses-list-container")
@@ -248,7 +304,7 @@ async function loadAndRenderCoursesOnce(studentId: string, generation: number) {
   const [response, apiCourses] = await Promise.all([
     sendToBackground({
       name: "get-courses",
-      body: { studentId }
+      body: { studentId, force }
     } as any).catch(() => ({
       status: "error",
       message: "课表连接已中断，请刷新页面重试。"
@@ -275,13 +331,10 @@ async function loadAndRenderCoursesOnce(studentId: string, generation: number) {
   )
 
   if (response && response.status === "ok" && response.data) {
-    // Login successful: Clean up polling and window
-    if (pollingInterval) {
-      clearInterval(pollingInterval)
-      pollingInterval = null
-    }
-    if (loginWindow && !loginWindow.closed) {
-      loginWindow.close()
+    // Fresh data means the login worked: stop polling and close its tab.
+    if (!response.stale) {
+      stopLoginPolling()
+      if (loginWindow && !loginWindow.closed) loginWindow.close()
       loginWindow = null
     }
 
@@ -521,7 +574,14 @@ async function loadAndRenderCoursesOnce(studentId: string, generation: number) {
     })
 
     console.log(`XZZDPRO: Rendering ${todayCourses.length} courses`)
-    renderCoursesReact(container, todayCourses, false)
+    renderCoursesReact(
+      container,
+      todayCourses,
+      false,
+      response.stale
+        ? renderStaleNotice(studentId, response.savedAt, response.stale)
+        : undefined
+    )
     setSummaryStat(document, "courses", todayCourses.length)
   } else if (response && response.status === "login_required") {
     // Unmount React root if exists, then render login prompt
@@ -530,24 +590,7 @@ async function loadAndRenderCoursesOnce(studentId: string, generation: number) {
       coursesRoot = null
     }
 
-    // Try to auto-open login page
-    if (!loginWindow || loginWindow.closed) {
-      loginWindow = window.open(
-        "https://zdbk.zju.edu.cn/jwglxt/xtgl/login_slogin.html",
-        "_blank"
-      )
-    }
-
-    // Start polling if not already polling
-    if (!pollingInterval) {
-      // Each poll can fan out into several ZDBK requests; keep it slow and
-      // skip it while the tab is in the background to avoid 901 rejections.
-      pollingInterval = setInterval(() => {
-        if (document.hidden) return
-        loadAndRenderCourses(studentId)
-      }, LOGIN_POLL_INTERVAL_MS)
-    }
-
+    // The login page opens only when the user asks for it.
     renderLoginPrompt(container, studentId)
     setSummaryStat(document, "courses", null)
   } else {

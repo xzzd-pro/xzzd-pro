@@ -205,7 +205,7 @@ test("pending list escapes titles, shows the deadline badge, and caps at six row
   assert.match(many, /另有 2 项未显示/)
 })
 
-test("recent list opens files in a new tab with activity and relative time", () => {
+test("recent list links to courseware with activity and relative time", () => {
   const o = load()
   assert.match(o.renderRecentBody(null), /课件加载失败/)
   assert.match(o.renderRecentBody([]), /暂未发布课件/)
@@ -229,7 +229,8 @@ test("recent list opens files in a new tab with activity and relative time", () 
     ],
     now
   )
-  assert.match(html, /target="_blank" rel="noopener noreferrer"/)
+  assert.doesNotMatch(html, /target="_blank"/)
+  assert.match(html, /href="https:\/\/x\/1"/)
   assert.match(html, /讲义&lt;1&gt;.pdf[\s\S]*第一章 · 昨天/)
   assert.equal((html.match(/overview-row-meta/g) || []).length, 1)
 })

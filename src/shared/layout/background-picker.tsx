@@ -53,6 +53,10 @@ function BackgroundPicker() {
   const rootRef = React.useRef<HTMLDivElement>(null)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const fadeTimerRef = React.useRef<number>()
+  // Latest settings, so a delayed fade save never writes back an older tint.
+  const settingsRef = React.useRef(settings)
+  // Bumped by every image change, so a slow upload cannot undo a later reset.
+  const imageOpRef = React.useRef(0)
 
   React.useEffect(() => {
     let active = true
@@ -60,6 +64,7 @@ function BackgroundPicker() {
       loadPageBackground()
         .then((saved) => {
           if (!active) return
+          settingsRef.current = saved.settings
           setSettings(saved.settings)
           setImage(saved.image)
         })
@@ -100,21 +105,28 @@ function BackgroundPicker() {
     }
   }, [open])
 
-  const updateSettings = (next: PageBackgroundSettings) => {
-    setSettings(next)
+  const saveSettings = (next: PageBackgroundSettings) =>
     savePageBackground(next).catch((saveError) =>
       console.error("XZZDPRO: Failed to save page background", saveError)
     )
+
+  const updateSettings = (next: PageBackgroundSettings) => {
+    window.clearTimeout(fadeTimerRef.current)
+    settingsRef.current = next
+    setSettings(next)
+    void saveSettings(next)
   }
 
-  const selectTint = (tint: PageTintId) => updateSettings({ ...settings, tint })
+  const selectTint = (tint: PageTintId) =>
+    updateSettings({ ...settingsRef.current, tint })
 
   const changeFade = (fade: number) => {
-    const next = { ...settings, fade }
+    const next = { ...settingsRef.current, fade }
+    settingsRef.current = next
     setSettings(next)
     window.clearTimeout(fadeTimerRef.current)
     fadeTimerRef.current = window.setTimeout(
-      () => updateSettings(next),
+      () => void saveSettings(settingsRef.current),
       FADE_SAVE_DELAY_MS
     )
   }
@@ -123,22 +135,29 @@ function BackgroundPicker() {
     const file = event.target.files?.[0]
     event.target.value = ""
     if (!file) return
+    const op = ++imageOpRef.current
     setBusy(true)
     setError("")
     try {
       const prepared = await prepareBackgroundImage(file)
+      if (op !== imageOpRef.current) return
       await savePageBackgroundImage(prepared)
+      // A reset issued during the save removes the image after it.
+      if (op !== imageOpRef.current) return
       setImage(prepared)
     } catch (uploadError) {
+      if (op !== imageOpRef.current) return
       setError(
         uploadError instanceof Error ? uploadError.message : "图片保存失败"
       )
     } finally {
-      setBusy(false)
+      if (op === imageOpRef.current) setBusy(false)
     }
   }
 
   const removeImage = async () => {
+    imageOpRef.current += 1
+    setBusy(false)
     setError("")
     try {
       await savePageBackgroundImage(null)
@@ -149,7 +168,6 @@ function BackgroundPicker() {
   }
 
   const reset = async () => {
-    window.clearTimeout(fadeTimerRef.current)
     updateSettings(DEFAULT_PAGE_BACKGROUND)
     await removeImage()
   }

@@ -46,11 +46,22 @@ function harness(finalResponse) {
       return finalResponse
     }
   })
+  const cache = load("src/background/timetable-cache.ts")
+  const saved = new Map()
+  const storage = {
+    get: async (key) => saved.get(key),
+    set: async (key, value) => void saved.set(key, value)
+  }
   const backend = load(
     "src/background/messages/get-courses.ts",
     {
       fetch: async () => finalResponse,
-      require: () => access,
+      require: (name) =>
+        name === "../timetable-cache"
+          ? cache
+          : name === "@/lib/storage"
+            ? { storage }
+            : access,
       console: { log() {}, warn() {}, error: (...args) => errors.push(args) }
     },
     "\nexport { requestTimetable, getTimetableResponse }; export function setFetch(f: any) { fetchTimetable = f; }"
@@ -128,7 +139,7 @@ test("network failures never trigger login; access recovery retries only once", 
   assert.equal((await h.backend.getTimetableResponse("123")).status, "error")
   assert.equal(attempts, 2)
 })
-test("concurrent requests share one operation and are not cached after completion", async () => {
+test("concurrent requests share one operation; later ones use the cache unless forced", async () => {
   const h = harness(null)
   let resolve,
     attempts = 0
@@ -147,14 +158,21 @@ test("concurrent requests share one operation and are not cached after completio
     { body: { studentId: "123" } },
     { send: (value) => replies.push(value) }
   )
+  await new Promise((r) => setImmediate(r))
   assert.equal(attempts, 1)
   resolve({ kbList: [] })
   await Promise.all([first, second])
   assert.equal(replies.length, 2)
-  const third = h.backend.default({ body: { studentId: "123" } }, { send() {} })
+  await h.backend.default({ body: { studentId: "123" } }, { send() {} })
+  assert.equal(attempts, 1)
+  const forced = h.backend.default(
+    { body: { studentId: "123", force: true } },
+    { send() {} }
+  )
+  await new Promise((r) => setImmediate(r))
   assert.equal(attempts, 2)
   resolve({ kbList: [] })
-  await third
+  await forced
 })
 test("development port disconnect consumes lastError and reports unexpected failures", () => {
   let callback,
@@ -199,4 +217,116 @@ test("development port disconnect consumes lastError and reports unexpected fail
     }
   })
   assert.equal(callback, null)
+})
+
+function cacheHarness(stored) {
+  const cache = load("src/background/timetable-cache.ts")
+  const store = {
+    value: stored,
+    async get() {
+      return this.value
+    },
+    async set(_key, value) {
+      this.value = value
+    }
+  }
+  return { cache, store }
+}
+const HOUR = 60 * 60 * 1000
+const timetable = (name) => ({ kbList: [{ kcb: name }] })
+
+test("a recent cached timetable is reused without asking the academic system", async () => {
+  const { cache, store } = cacheHarness({
+    studentId: "s1",
+    term: "2026-2027|2|冬",
+    savedAt: 0,
+    data: timetable("old")
+  })
+  let fetches = 0
+  const result = await cache.getCachedTimetable({
+    studentId: "s1",
+    term: "2026-2027|2|冬",
+    store,
+    now: 11 * HOUR,
+    fetchFresh: async () => {
+      fetches++
+      return { status: "ok", data: timetable("new") }
+    }
+  })
+  assert.equal(fetches, 0)
+  assert.equal(result.data.kbList[0].kcb, "old")
+  assert.equal(result.stale, undefined)
+})
+
+test("an old cached timetable is refreshed, and replaced on success", async () => {
+  const { cache, store } = cacheHarness({
+    studentId: "s1",
+    term: "t",
+    savedAt: 0,
+    data: timetable("old")
+  })
+  const result = await cache.getCachedTimetable({
+    studentId: "s1",
+    term: "t",
+    store,
+    now: 13 * HOUR,
+    fetchFresh: async () => ({ status: "ok", data: timetable("new") })
+  })
+  assert.equal(result.data.kbList[0].kcb, "new")
+  assert.equal(result.savedAt, 13 * HOUR)
+  assert.equal(store.value.data.kbList[0].kcb, "new")
+})
+
+test("an expired academic-system login shows the cached timetable marked stale", async () => {
+  for (const status of ["login_required", "error"]) {
+    const { cache, store } = cacheHarness({
+      studentId: "s1",
+      term: "t",
+      savedAt: 0,
+      data: timetable("old")
+    })
+    const result = await cache.getCachedTimetable({
+      studentId: "s1",
+      term: "t",
+      store,
+      now: 5 * 24 * HOUR,
+      fetchFresh: async () => ({ status })
+    })
+    assert.equal(result.status, "ok")
+    assert.equal(result.stale, status)
+    assert.equal(result.savedAt, 0)
+  }
+})
+
+test("force refreshes a recent copy; other students, terms and old copies are ignored", async () => {
+  const entry = {
+    studentId: "s1",
+    term: "t",
+    savedAt: 0,
+    data: timetable("old")
+  }
+  for (const [options, now] of [
+    [{ studentId: "s1", term: "t", force: true }, HOUR],
+    [{ studentId: "s2", term: "t" }, HOUR],
+    [{ studentId: "s1", term: "next" }, HOUR],
+    [{ studentId: "s1", term: "t" }, 61 * 24 * HOUR]
+  ]) {
+    const { cache, store } = cacheHarness({ ...entry })
+    let fetches = 0
+    const result = await cache.getCachedTimetable({
+      ...options,
+      store,
+      now,
+      fetchFresh: async () => {
+        fetches++
+        return { status: "login_required" }
+      }
+    })
+    assert.equal(fetches, 1)
+    assert.equal(
+      result.status,
+      options.force ? "ok" : "login_required",
+      JSON.stringify(options)
+    )
+  }
 })

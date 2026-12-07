@@ -170,6 +170,8 @@ function CoursewareSkeleton() {
 
 interface CoursewarePanelProps {
   courseId: string
+  initialSectionId?: number
+  initialFileId?: number
 }
 
 type CoursewareDownloadTarget =
@@ -179,9 +181,13 @@ type CoursewareDownloadTarget =
 
 /**
  * Loads a course's courseware and shows it by section, with zip download of selected files.
- * @param props Course id.
+ * @param props Course id and optional initial section/file ids to expand and scroll to.
  */
-export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
+export function CoursewarePanel({
+  courseId,
+  initialSectionId,
+  initialFileId
+}: CoursewarePanelProps) {
   const [sections, setSections] = React.useState<ProcessedCoursewareSection[]>(
     []
   )
@@ -196,6 +202,11 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
   const [openSectionIds, setOpenSectionIds] = React.useState<Set<number>>(
     () => new Set()
   )
+  const [highlightedFileId, setHighlightedFileId] = React.useState<
+    number | null
+  >(null)
+  const panelRef = React.useRef<HTMLDivElement>(null)
+  const hasScrolledToInitialRef = React.useRef(false)
 
   React.useEffect(() => {
     async function loadCoursewares() {
@@ -217,6 +228,16 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
           )
         )
 
+        const targetSection =
+          (initialSectionId !== undefined
+            ? nextSections.find((section) => section.id === initialSectionId)
+            : undefined) ??
+          (initialFileId !== undefined
+            ? nextSections.find((section) =>
+                section.files.some((file) => file.id === initialFileId)
+              )
+            : undefined)
+
         setSections(nextSections)
         setSelectedFileIds(
           (previous) =>
@@ -224,14 +245,23 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
               [...previous].filter((fileId) => downloadableIds.has(fileId))
             )
         )
-        setOpenSectionIds(
-          (previous) =>
-            new Set(
-              [...previous].filter((sectionId) =>
-                nextSections.some((section) => section.id === sectionId)
-              )
+        setOpenSectionIds((previous) => {
+          const next = new Set(
+            [...previous].filter((sectionId) =>
+              nextSections.some((section) => section.id === sectionId)
             )
-        )
+          )
+          if (targetSection) {
+            next.add(targetSection.id)
+          }
+          return next
+        })
+        if (
+          initialFileId !== undefined &&
+          targetSection?.files.some((file) => file.id === initialFileId)
+        ) {
+          setHighlightedFileId(initialFileId)
+        }
       } catch (err) {
         setError("加载课件失败，请刷新重试")
         console.error("XZZDPRO: failed to load coursewares", err)
@@ -240,8 +270,49 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
       }
     }
 
+    hasScrolledToInitialRef.current = false
     void loadCoursewares()
-  }, [courseId])
+  }, [courseId, initialSectionId, initialFileId])
+
+  React.useEffect(() => {
+    if (
+      isLoading ||
+      hasScrolledToInitialRef.current ||
+      (initialSectionId === undefined && initialFileId === undefined)
+    ) {
+      return
+    }
+
+    const container = panelRef.current
+    if (!container) return
+
+    const frameId = window.requestAnimationFrame(() => {
+      const targetElement =
+        (initialFileId !== undefined
+          ? container.querySelector<HTMLElement>(
+              `[data-courseware-file-id="${initialFileId}"]`
+            )
+          : null) ??
+        (initialSectionId !== undefined
+          ? container.querySelector<HTMLElement>(
+              `[data-courseware-section-id="${initialSectionId}"]`
+            )
+          : null)
+
+      if (targetElement) {
+        hasScrolledToInitialRef.current = true
+        targetElement.scrollIntoView({ behavior: "smooth", block: "center" })
+      }
+    })
+
+    return () => window.cancelAnimationFrame(frameId)
+  }, [isLoading, sections, openSectionIds, initialSectionId, initialFileId])
+
+  React.useEffect(() => {
+    if (highlightedFileId === null) return
+    const timer = window.setTimeout(() => setHighlightedFileId(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [highlightedFileId])
 
   const allDownloadableEntries = sections.flatMap((section) =>
     section.files
@@ -300,12 +371,17 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
     })
 
     try {
-      await downloadCoursewareZip({
+      const result = await downloadCoursewareZip({
         archiveName: `courseware-${courseId}.zip`,
         entries: allDownloadableEntries,
         onProgress: (completed, total) =>
           setDownloadTarget({ type: "all", completed, total })
       })
+      if (result.failedFiles.length > 0) {
+        setDownloadError(
+          `已打包 ${result.downloadedCount} 个文件，${result.failedFiles.length} 个下载失败`
+        )
+      }
     } catch (err) {
       console.error("XZZDPRO: failed to download courseware zip", err)
       setDownloadError("批量下载失败，请稍后重试")
@@ -325,12 +401,17 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
     })
 
     try {
-      await downloadCoursewareZip({
+      const result = await downloadCoursewareZip({
         archiveName: `courseware-selected-${courseId}.zip`,
         entries: selectedDownloadableEntries,
         onProgress: (completed, total) =>
           setDownloadTarget({ type: "selected", completed, total })
       })
+      if (result.failedFiles.length > 0) {
+        setDownloadError(
+          `已打包 ${result.downloadedCount} 个文件，${result.failedFiles.length} 个下载失败`
+        )
+      }
     } catch (err) {
       console.error("XZZDPRO: failed to download selected coursewares", err)
       setDownloadError("选中文件下载失败，请稍后重试")
@@ -357,7 +438,7 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
     })
 
     try {
-      await downloadCoursewareZip({
+      const result = await downloadCoursewareZip({
         archiveName: `${section.title}.zip`,
         entries,
         onProgress: (completed, total) =>
@@ -368,6 +449,11 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
             total
           })
       })
+      if (result.failedFiles.length > 0) {
+        setDownloadError(
+          `已打包 ${result.downloadedCount} 个文件，${result.failedFiles.length} 个下载失败`
+        )
+      }
     } catch (err) {
       console.error("XZZDPRO: failed to download courseware section", err)
       setDownloadError("章节下载失败，请稍后重试")
@@ -395,7 +481,7 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
   }
 
   return (
-    <div className="courseware-panel space-y-5">
+    <div ref={panelRef} className="courseware-panel space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
         <div className="min-w-0">
           <div className="text-base font-semibold text-foreground">
@@ -469,7 +555,10 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
           const isOpen = openSectionIds.has(section.id)
 
           return (
-            <div key={section.id} className="overflow-hidden">
+            <div
+              key={section.id}
+              data-courseware-section-id={section.id}
+              className="overflow-hidden">
               <Collapsible
                 open={isOpen}
                 onOpenChange={(open) =>
@@ -523,6 +612,7 @@ export function CoursewarePanel({ courseId }: CoursewarePanelProps) {
                           ? `${sectionDownloadTarget.completed}/${sectionDownloadTarget.total}`
                           : undefined
                       }
+                      highlightedFileId={highlightedFileId}
                       selectedFileIds={selectedFileIds}
                       onFileSelectionChange={handleFileSelectionChange}
                       onDownloadSection={() =>

@@ -96,6 +96,7 @@ function getFileIcon(filename: string): React.ReactNode {
 interface CoursewareFileItemProps {
   file: ProcessedCoursewareFile
   className?: string
+  isHighlighted?: boolean
   isSelected?: boolean
   onSelectedChange?: (fileId: number, selected: boolean) => void
 }
@@ -107,6 +108,7 @@ interface CoursewareFileItemProps {
 export function CoursewareFileItem({
   file,
   className,
+  isHighlighted = false,
   isSelected = false,
   onSelectedChange
 }: CoursewareFileItemProps) {
@@ -115,9 +117,12 @@ export function CoursewareFileItem({
 
   return (
     <div
+      data-courseware-file-id={file.id}
       className={cn(
         "flex flex-wrap items-center gap-3 py-3 text-foreground transition-colors hover:bg-muted/30 sm:flex-nowrap",
         isSelected && "bg-primary/5",
+        isHighlighted &&
+          "rounded-md bg-primary/10 px-2 -mx-2 ring-1 ring-primary/30",
         className
       )}>
       {onSelectedChange && (

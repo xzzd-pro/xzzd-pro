@@ -11,6 +11,7 @@ interface CoursewareContentProps {
   downloading?: boolean
   downloadDisabled?: boolean
   downloadProgress?: string
+  highlightedFileId?: number | null
   selectedFileIds?: ReadonlySet<number>
   onFileSelectionChange?: (fileId: number, selected: boolean) => void
   onDownloadSection?: () => void
@@ -25,6 +26,7 @@ export function CoursewareContent({
   downloading = false,
   downloadDisabled = false,
   downloadProgress,
+  highlightedFileId = null,
   selectedFileIds,
   onFileSelectionChange,
   onDownloadSection
@@ -65,6 +67,7 @@ export function CoursewareContent({
             <CoursewareFileItem
               key={file.id}
               file={file}
+              isHighlighted={highlightedFileId === file.id}
               isSelected={selectedFileIds?.has(file.id) ?? false}
               onSelectedChange={onFileSelectionChange}
             />

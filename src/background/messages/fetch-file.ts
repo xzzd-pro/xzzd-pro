@@ -1,5 +1,7 @@
 import type { PlasmoMessaging } from "@plasmohq/messaging"
 
+const FETCH_TIMEOUT_MS = 60_000
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer)
   const chunkSize = 0x8000
@@ -45,9 +47,13 @@ const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
     return
   }
 
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+
   try {
     const response = await fetch(url, {
-      credentials: "include"
+      credentials: "include",
+      signal: controller.signal
     })
 
     if (!response.ok) {
@@ -68,9 +74,17 @@ const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
       contentType
     })
   } catch (error) {
+    const message =
+      error instanceof Error && error.name === "AbortError"
+        ? `Background fetch timed out after ${FETCH_TIMEOUT_MS / 1000}s`
+        : error instanceof Error
+          ? error.message
+          : String(error)
     res.send({
-      error: `Background fetch failed: ${error instanceof Error ? error.message : String(error)}`
+      error: `Background fetch failed: ${message}`
     })
+  } finally {
+    clearTimeout(timeoutId)
   }
 }
 

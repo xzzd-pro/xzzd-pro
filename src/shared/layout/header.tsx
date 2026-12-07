@@ -109,6 +109,27 @@ export function setupHelpModal(): void {
     helpBtn.focus()
   }
 
+  // Tab and Shift+Tab cycle through the dialog's controls while it is open.
+  const keepFocusInside = (e: KeyboardEvent) => {
+    const focusable = Array.from(
+      modal.querySelectorAll<HTMLElement>("button, a[href]")
+    )
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (!first || !last) return
+    const active = document.activeElement
+    if (!modal.contains(active)) {
+      e.preventDefault()
+      first.focus()
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
   helpBtn.addEventListener("click", open, { signal })
   closeBtn.addEventListener("click", close, { signal })
 
@@ -121,11 +142,14 @@ export function setupHelpModal(): void {
     { signal }
   )
 
-  // Close on Escape.
+  // Close on Escape; keep keyboard focus inside while open.
   document.addEventListener(
     "keydown",
     (e) => {
       if (e.key === "Escape") close()
+      if (e.key === "Tab" && modal.classList.contains("active")) {
+        keepFocusInside(e)
+      }
     },
     { signal }
   )

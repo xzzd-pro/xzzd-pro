@@ -18,7 +18,7 @@ function errorMessage(error: unknown): string {
 export async function fetchBlob(url: string): Promise<Blob> {
   let directError: unknown
   try {
-    const response = await fetch(url, { credentials: "include" })
+    const response = await fetch(url, { credentials: "same-origin" })
     if (response.status === 401 || response.status === 403) {
       throw Object.assign(
         new Error(
