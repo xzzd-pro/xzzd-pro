@@ -247,7 +247,7 @@ export function renderFlashcardTipBubble(
   messageId: string
 ): string {
   return `
-    <div class="message assistant" id="${messageId}">
+    <div class="message assistant" id="${escapeHtml(messageId)}">
       <div class="message-body">
         <div class="flashcard-tip-container">
           <div class="flashcard-tip-icon">
@@ -274,10 +274,11 @@ export function renderFlashcardBubble(
   data: FlashcardData,
   messageId: string
 ): string {
+  const safeMessageId = escapeHtml(messageId)
   return `
-    <div class="message assistant" id="${messageId}">
+    <div class="message assistant" id="${safeMessageId}">
       <div class="message-body">
-        <div class="flashcard-session" data-message-id="${messageId}">
+        <div class="flashcard-session" data-message-id="${safeMessageId}">
           <div class="flashcard-pack-tabs" role="tablist" aria-label="闪卡卡包">
             <button type="button" class="flashcard-pack-btn active" data-pack="favorite">收藏 <span class="flashcard-pack-count" data-pack-count="favorite">0</span></button>
             <button type="button" class="flashcard-pack-btn" data-pack="fuzzy">模糊 <span class="flashcard-pack-count" data-pack-count="fuzzy">0</span></button>

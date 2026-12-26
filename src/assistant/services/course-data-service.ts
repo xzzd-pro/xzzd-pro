@@ -74,7 +74,7 @@ export async function fetchCourseMaterials(
   courseId: string
 ): Promise<MaterialSummary[]> {
   const response = await fetch(
-    `https://courses.zju.edu.cn/api/course/${courseId}/coursewares?conditions=%7B%22category%22:null,%22itemsSortBy%22:%7B%22predicate%22:%22chapter%22,%22reverse%22:true%7D,%22ignore_activity_types%22:%5B%22lesson%22%5D%7D&page=1&page_size=1000`,
+    `https://courses.zju.edu.cn/api/course/${encodeURIComponent(courseId)}/coursewares?conditions=%7B%22category%22:null,%22itemsSortBy%22:%7B%22predicate%22:%22chapter%22,%22reverse%22:true%7D,%22ignore_activity_types%22:%5B%22lesson%22%5D%7D&page=1&page_size=1000`,
     { credentials: "include" }
   )
 
@@ -107,7 +107,7 @@ export async function fetchHomeworkList(
   courseId: string
 ): Promise<HomeworkSummary[]> {
   const response = await fetch(
-    `https://courses.zju.edu.cn/api/courses/${courseId}/homework-activities?conditions%5Bstatus%5D%5B%5D=ongoing&conditions%5Bstatus%5D%5B%5D=notStarted&conditions%5Bstatus%5D%5B%5D=closed`,
+    `https://courses.zju.edu.cn/api/courses/${encodeURIComponent(courseId)}/homework-activities?conditions%5Bstatus%5D%5B%5D=ongoing&conditions%5Bstatus%5D%5B%5D=notStarted&conditions%5Bstatus%5D%5B%5D=closed`,
     { credentials: "include" }
   )
 
@@ -133,7 +133,7 @@ export async function fetchHomeworkList(
  */
 export async function fetchCourseName(courseId: string): Promise<string> {
   const response = await fetch(
-    `https://courses.zju.edu.cn/api/courses/${courseId}`,
+    `https://courses.zju.edu.cn/api/courses/${encodeURIComponent(courseId)}`,
     { credentials: "include" }
   )
 

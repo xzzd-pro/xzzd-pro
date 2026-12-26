@@ -48,13 +48,17 @@ export function setupSettingsHandlers(
   ) as HTMLInputElement
   const saveBtn = overlayElement?.querySelector("#save-settings-btn")
 
-  const fillProviderFields = (config: ProviderConfig | undefined) => {
+  const fillProviderFields = (
+    provider: Provider,
+    config: ProviderConfig | undefined
+  ) => {
+    const defaults = PROVIDER_DEFAULTS[provider]
     apiKeyInput.value = ""
     apiKeyInput.placeholder = config?.apiKey
       ? maskApiKey(config.apiKey)
       : API_KEY_PLACEHOLDER
     baseUrlInput.value = config?.baseUrl || ""
-    if (config) modelInput.value = config.model
+    modelInput.value = config?.model || defaults.model || ""
   }
 
   const openSettings = () => {
@@ -68,7 +72,7 @@ export function setupSettingsHandlers(
     const config = currentSettings.configs[provider]
     const defaults = PROVIDER_DEFAULTS[provider]
 
-    fillProviderFields(config)
+    fillProviderFields(provider, config)
 
     baseUrlInput.placeholder = defaults.baseUrl || "官方默认地址"
   }
@@ -114,7 +118,7 @@ export function setupSettingsHandlers(
 
       setCurrentSettings(currentSettings)
       await saveSettings(currentSettings)
-      fillProviderFields(config)
+      fillProviderFields(provider, config)
       showStatus("设置已保存", "success", overlayElement)
       closeSettings()
     } catch (error) {
@@ -138,7 +142,7 @@ export function setupSettingsHandlers(
     const config = currentSettings.configs[provider]
     const defaults = PROVIDER_DEFAULTS[provider]
 
-    fillProviderFields(config)
+    fillProviderFields(provider, config)
 
     baseUrlInput.placeholder = defaults.baseUrl || "官方默认地址"
   })

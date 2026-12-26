@@ -1,6 +1,7 @@
 import type { PlasmoMessaging } from "@plasmohq/messaging"
 
 import { applyPayloadIndexOp, isPayloadIndexOp } from "../payload-index"
+import { isAllowedMessageSender } from "../sender"
 
 /**
  * Applies a change to the attachment payload index for a content script.
@@ -8,6 +9,10 @@ import { applyPayloadIndexOp, isPayloadIndexOp } from "../payload-index"
  * `{ ok: false, error }` if the body is invalid or the write fails.
  */
 const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
+  if (!isAllowedMessageSender(req)) {
+    res.send({ ok: false, error: "Unauthorized message sender" })
+    return
+  }
   if (!isPayloadIndexOp(req.body)) {
     res.send({ ok: false, error: "Invalid payload index change" })
     return

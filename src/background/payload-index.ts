@@ -51,6 +51,37 @@ export function applyPayloadIndexOp(
   return run
 }
 
+const FORBIDDEN_INDEX_KEYS = new Set(["__proto__", "constructor", "prototype"])
+const ALLOWED_PAYLOAD_TYPES = new Set(["text", "image", "pdf_blob"])
+
+function isSafeIndexKey(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    !FORBIDDEN_INDEX_KEYS.has(value)
+  )
+}
+
+function isPayloadIndexEntry(value: unknown): value is PayloadIndexEntry {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const entry = value as Partial<Record<string, unknown>>
+  return (
+    typeof entry.type === "string" &&
+    ALLOWED_PAYLOAD_TYPES.has(entry.type) &&
+    typeof entry.size === "number" &&
+    Number.isFinite(entry.size) &&
+    entry.size >= 0 &&
+    typeof entry.createdAt === "number" &&
+    Number.isFinite(entry.createdAt) &&
+    typeof entry.lastAccessed === "number" &&
+    Number.isFinite(entry.lastAccessed) &&
+    (entry.storedBytes === undefined ||
+      (typeof entry.storedBytes === "number" &&
+        Number.isFinite(entry.storedBytes) &&
+        entry.storedBytes >= 0))
+  )
+}
+
 /**
  * Checks that a message body is a well-formed index change.
  * @param value Message body from a content script.
@@ -60,15 +91,17 @@ export function isPayloadIndexOp(value: unknown): value is PayloadIndexOp {
   if (!value || typeof value !== "object") return false
   const op = value as Partial<Record<string, unknown>>
   if (op.op === "put") {
-    return (
-      typeof op.id === "string" && !!op.entry && typeof op.entry === "object"
-    )
+    return isSafeIndexKey(op.id) && isPayloadIndexEntry(op.entry)
   }
   if (op.op === "touch") {
-    return typeof op.id === "string" && typeof op.at === "number"
+    return (
+      isSafeIndexKey(op.id) &&
+      typeof op.at === "number" &&
+      Number.isFinite(op.at)
+    )
   }
   if (op.op === "delete") {
-    return Array.isArray(op.ids) && op.ids.every((id) => typeof id === "string")
+    return Array.isArray(op.ids) && op.ids.every((id) => isSafeIndexKey(id))
   }
   return false
 }

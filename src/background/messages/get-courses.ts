@@ -2,6 +2,7 @@ import type { PlasmoMessaging } from "@plasmohq/messaging"
 
 import { storage } from "@/lib/storage"
 
+import { isAllowedMessageSender } from "../sender"
 import {
   checkTimetableResponse,
   performBackgroundLogin,
@@ -611,7 +612,7 @@ async function initTimetablePageContext(
 
 async function applyTermContext(su: string, context: QueryContext) {
   const encodedXqm = encodeURIComponent(context.xqm).replace(/%7C/g, "|")
-  const setContextUrl = `https://zdbk.zju.edu.cn/jwglxt/kbcx/xskbcx_cxSfkc.html?xn=${context.xnm}&xqm=${encodedXqm}&gnmkdm=${DEFAULT_GNMKDM}&su=${su}`
+  const setContextUrl = `https://zdbk.zju.edu.cn/jwglxt/kbcx/xskbcx_cxSfkc.html?xn=${encodeURIComponent(context.xnm)}&xqm=${encodedXqm}&gnmkdm=${encodeURIComponent(DEFAULT_GNMKDM)}&su=${encodeURIComponent(su)}`
   console.log("XZZDPRO: Request set-context URL:", setContextUrl)
   const setContextRes = await fetch(setContextUrl, {
     method: "POST",
@@ -732,6 +733,13 @@ const pendingRequests = new Map<string, Promise<TimetableResult>>()
  * cached copy. Concurrent requests for the same student share one fetch.
  */
 const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
+  if (!isAllowedMessageSender(req)) {
+    res.send({
+      status: "error",
+      message: "未授权的请求来源"
+    })
+    return
+  }
   const studentId = sanitizeStudentId(req.body?.studentId)
   const force = req.body?.force === true
   const key = `${studentId}|${force}`

@@ -27,7 +27,13 @@ export function sanitizeHtml(html: string): string {
 
 // Links opened from sanitized content must not get access to window.opener.
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node instanceof HTMLAnchorElement && node.target === "_blank") {
-    node.rel = "noopener noreferrer"
+  if (
+    (node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement) &&
+    node.hasAttribute("target")
+  ) {
+    const target = (node.getAttribute("target") || "").trim().toLowerCase()
+    if (target && target !== "_self") {
+      node.setAttribute("rel", "noopener noreferrer")
+    }
   }
 })

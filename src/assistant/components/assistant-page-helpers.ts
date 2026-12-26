@@ -289,10 +289,10 @@ export function renderAttachmentCard(
   const { badge, colorClass, description } = getFileTypeInfo(name, type)
 
   return `<div class="attachment-card">
-            <div class="file-badge ${colorClass}">${badge}</div>
+            <div class="file-badge ${escapeHtml(colorClass)}">${escapeHtml(badge)}</div>
             <div class="file-info">
               <div class="file-name">${escapeHtml(name)}</div>
-              <div class="file-type">${description}</div>
+              <div class="file-type">${escapeHtml(description)}</div>
             </div>
           </div>`
 }
@@ -332,8 +332,10 @@ export function renderChatMessage(
     attachmentsHtml += "</div>"
   }
 
+  const safeMessageId = escapeHtml(message.id)
+
   return `
-    <div class="message ${isUser ? "user" : "assistant"}" id="${message.id}">
+    <div class="message ${isUser ? "user" : "assistant"}" id="${safeMessageId}">
       <div class="message-body">
         ${attachmentsHtml}
         ${
@@ -344,7 +346,7 @@ export function renderChatMessage(
               isUser
                 ? `
               <div class="message-actions">
-                <button class="action-btn recall-btn" title="撤回并编辑" data-id="${message.id}">
+                <button class="action-btn recall-btn" title="撤回并编辑" data-id="${safeMessageId}">
                   <svg viewBox="0 0 24 24" fill="none" class="action-icon">
                     <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z" fill="currentColor"/>
                   </svg>
@@ -395,11 +397,20 @@ export function parseMarkdown(text: string): string {
     .trim()
   cleanText = normalizeMathDelimiters(cleanText)
 
-  // Process Math formulas first
+  // Process Math formulas first while keeping fenced/inline code untouched
+  const codeSegments: string[] = []
   const mathBlocks: string[] = []
   const inlineMath: string[] = []
 
   let processedText = cleanText.replace(
+    /```[\s\S]*?```|`[^`\n]+`/g,
+    (match) => {
+      codeSegments.push(match)
+      return `@@CODE_SEG_${codeSegments.length - 1}@@`
+    }
+  )
+
+  processedText = processedText.replace(
     /\$\$\s*([\s\S]+?)\s*\$\$/g,
     (match, formula) => {
       mathBlocks.push(formula)
@@ -412,6 +423,11 @@ export function parseMarkdown(text: string): string {
     return `@@INLINE_MATH_${inlineMath.length - 1}@@`
   })
 
+  processedText = processedText.replace(/@@CODE_SEG_(\d+)@@/g, (m, index) => {
+    const segment = codeSegments[parseInt(index, 10)]
+    return segment !== undefined ? segment : m
+  })
+
   marked.setOptions({
     breaks: true,
     gfm: true
@@ -421,13 +437,15 @@ export function parseMarkdown(text: string): string {
 
   // Render Math formulas as images using codecogs
   html = html.replace(/@@BLOCK_MATH_(\d+)@@/g, (match, index) => {
-    const formula = mathBlocks[parseInt(index)]
+    const formula = mathBlocks[parseInt(index, 10)]
+    if (formula === undefined) return match
     const encoded = encodeURIComponent(formula.trim())
     return `<div class="math-block" style="text-align: center; margin: 12px 0;"><img src="https://latex.codecogs.com/svg.latex?\\Large&space;${encoded}" alt="math" style="filter: var(--math-filter);"></div>`
   })
 
   html = html.replace(/@@INLINE_MATH_(\d+)@@/g, (match, index) => {
-    const formula = inlineMath[parseInt(index)]
+    const formula = inlineMath[parseInt(index, 10)]
+    if (formula === undefined) return match
     const encoded = encodeURIComponent(formula.trim())
     return `<img src="https://latex.codecogs.com/svg.latex?${encoded}" alt="math" style="vertical-align: middle; filter: var(--math-filter); margin: 0 2px;">`
   })

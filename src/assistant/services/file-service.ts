@@ -10,6 +10,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
 const DEFAULT_PDF_IMAGE_MAX_PAGES = 6
 const DEFAULT_PDF_IMAGE_SCALE = 1.25
+const MAX_XML_ENTRY_BYTES = 2 * 1024 * 1024
+const MAX_XML_TOTAL_BYTES = 15 * 1024 * 1024
 
 /**
  * Downloads a file and extracts its text, choosing a parser by extension (PDF, PPTX, DOCX or plain text).
@@ -117,45 +119,51 @@ export async function convertPdfToImages(
     cMapPacked: true,
     verbosity: 0
   })
-  const pdf = await loadingTask.promise
-
+  let pdf: Awaited<typeof loadingTask.promise> | null = null
   const images: string[] = []
-  const maxPages = options?.maxPages ?? DEFAULT_PDF_IMAGE_MAX_PAGES
-  const scale = options?.scale ?? DEFAULT_PDF_IMAGE_SCALE
-  const pageCount = Number.isFinite(maxPages)
-    ? Math.min(pdf.numPages, Math.max(0, Math.floor(maxPages)))
-    : pdf.numPages
+  try {
+    pdf = await loadingTask.promise
 
-  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
-    if (options?.shouldContinue && !options.shouldContinue()) {
-      break
+    const maxPages = options?.maxPages ?? DEFAULT_PDF_IMAGE_MAX_PAGES
+    const scale = options?.scale ?? DEFAULT_PDF_IMAGE_SCALE
+    const pageCount = Number.isFinite(maxPages)
+      ? Math.min(pdf.numPages, Math.max(0, Math.floor(maxPages)))
+      : pdf.numPages
+
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+      if (options?.shouldContinue && !options.shouldContinue()) {
+        break
+      }
+
+      const page = await pdf.getPage(pageNumber)
+      const viewport = page.getViewport({ scale })
+      const canvas = document.createElement("canvas")
+      canvas.width = viewport.width
+      canvas.height = viewport.height
+      const context = canvas.getContext("2d")
+
+      if (context) {
+        await page.render({
+          canvasContext: context,
+          viewport,
+          canvas
+        }).promise
+
+        const imageDataUrl = canvas.toDataURL("image/png")
+        images.push(imageDataUrl)
+        options?.onPageRendered?.(imageDataUrl, pageNumber, pageCount)
+      }
+
+      canvas.width = 0
+      canvas.height = 0
+      page.cleanup()
     }
 
-    const page = await pdf.getPage(pageNumber)
-    const viewport = page.getViewport({ scale })
-    const canvas = document.createElement("canvas")
-    canvas.width = viewport.width
-    canvas.height = viewport.height
-    const context = canvas.getContext("2d")
-
-    if (context) {
-      await page.render({
-        canvasContext: context,
-        viewport,
-        canvas
-      }).promise
-
-      const imageDataUrl = canvas.toDataURL("image/png")
-      images.push(imageDataUrl)
-      options?.onPageRendered?.(imageDataUrl, pageNumber, pageCount)
-    }
-
-    canvas.width = 0
-    canvas.height = 0
-    page.cleanup()
+    return images
+  } finally {
+    await pdf?.destroy().catch(() => undefined)
+    await loadingTask.destroy().catch(() => undefined)
   }
-
-  return images
 }
 
 /**
@@ -179,22 +187,45 @@ async function parsePdf(blob: Blob): Promise<string> {
     cMapPacked: true,
     verbosity: 0
   })
-  const pdf = await loadingTask.promise
+  let pdf: Awaited<typeof loadingTask.promise> | null = null
+  try {
+    pdf = await loadingTask.promise
 
-  let fullText = ""
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i)
-    const textContent = await page.getTextContent()
-    const pageText = textContent.items.map((item: any) => item.str).join(" ")
-    fullText += `--- Page ${i} ---\n${pageText}\n\n`
+    let fullText = ""
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i)
+      const textContent = await page.getTextContent()
+      const pageText = textContent.items.map((item: any) => item.str).join(" ")
+      fullText += `--- Page ${i} ---\n${pageText}\n\n`
+      page.cleanup()
+    }
+
+    return fullText
+  } finally {
+    await pdf?.destroy().catch(() => undefined)
+    await loadingTask.destroy().catch(() => undefined)
   }
+}
 
-  return fullText
+function unzipFilteredXml(
+  bytes: Uint8Array,
+  pathPattern: RegExp
+): Record<string, Uint8Array> {
+  let totalBytes = 0
+  return unzipSync(bytes, {
+    filter(file) {
+      if (!pathPattern.test(file.name)) return false
+      if (file.originalSize > MAX_XML_ENTRY_BYTES) return false
+      if (totalBytes + file.originalSize > MAX_XML_TOTAL_BYTES) return false
+      totalBytes += file.originalSize
+      return true
+    }
+  })
 }
 
 async function parsePptx(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer())
-  const archive = unzipSync(bytes)
+  const archive = unzipFilteredXml(bytes, /^ppt\/slides\/slide\d+\.xml$/i)
   const slidePaths = Object.keys(archive)
     .filter((path) => /^ppt\/slides\/slide\d+\.xml$/i.test(path))
     .sort((a, b) => extractSlideNumber(a) - extractSlideNumber(b))
@@ -222,7 +253,10 @@ async function parsePptx(blob: Blob): Promise<string> {
 
 async function parseDocx(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer())
-  const archive = unzipSync(bytes)
+  const archive = unzipFilteredXml(
+    bytes,
+    /^word\/(?:document|header\d+|footer\d+)\.xml$/i
+  )
 
   const headerSections = Object.keys(archive)
     .filter((path) => /^word\/header\d+\.xml$/i.test(path))
@@ -319,10 +353,16 @@ function decodeXmlEntities(input: string): string {
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex) =>
-      String.fromCodePoint(parseInt(hex, 16))
-    )
-    .replace(/&#(\d+);/g, (_match, dec) =>
-      String.fromCodePoint(parseInt(dec, 10))
-    )
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+      const codePoint = parseInt(hex, 16)
+      return codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : match
+    })
+    .replace(/&#(\d+);/g, (match, dec) => {
+      const codePoint = parseInt(dec, 10)
+      return codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : match
+    })
 }

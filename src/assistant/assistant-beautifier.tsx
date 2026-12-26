@@ -12,6 +12,7 @@ import { storage } from "@/lib/storage"
 
 import { renderAssistantPage } from "../assistant/components/assistant-page-helpers"
 import {
+  cleanupChatHandlers,
   setOverlayElement as setChatOverlayElement,
   setMessages,
   setupChatHandlers
@@ -24,7 +25,8 @@ import {
   setCurrentCourseName,
   setCurrentSettings,
   setOverlayElement,
-  switchCourse
+  switchCourse,
+  unbindSidebarCourseSelection
 } from "../assistant/handlers/course-handler"
 import {
   setOverlayElement as setSettingsOverlayElement,
@@ -62,6 +64,16 @@ let isSplitTransitioning = false
 let externalSplitToggleHandler: ((event: Event) => void) | null = null
 let externalClearHistoryHandler: ((event: Event) => void) | null = null
 let externalMaterialToggleHandler: ((event: Event) => void) | null = null
+let activeThemeWatchMap: Record<
+  string,
+  (change: { newValue?: any }) => void
+> | null = null
+
+function clearThemeWatch(): void {
+  if (!activeThemeWatchMap) return
+  storage.unwatch(activeThemeWatchMap)
+  activeThemeWatchMap = null
+}
 
 // Export state getters/setters for handlers
 /**
@@ -325,6 +337,11 @@ export function isAssistantOpen(): boolean {
  * Closes the floating assistant: removes its window listeners and overlay, and restores page scrolling.
  */
 export function closeAssistant(): void {
+  cleanupChatHandlers()
+  unbindSidebarCourseSelection()
+  clearThemeWatch()
+  document.removeEventListener("keydown", handleEscClose)
+
   if (externalSplitToggleHandler) {
     window.removeEventListener(
       "xzzd:assistant-toggle-flashcard",
@@ -351,6 +368,9 @@ export function closeAssistant(): void {
     overlayHost = null
     overlayElement = null
     setOverlayElement(null)
+    setChatOverlayElement(null)
+    setSettingsOverlayElement(null)
+    setUiUtilsOverlayElement(null)
     document.body.style.overflow = ""
   }
 }
@@ -405,11 +425,13 @@ export async function createAssistantHost(): Promise<HTMLElement> {
   host.setAttribute("data-theme", theme)
 
   // Watch for theme changes
-  storage.watch({
+  clearThemeWatch()
+  activeThemeWatchMap = {
     theme: (change) => {
       if (host) host.setAttribute("data-theme", change.newValue || "light")
     }
-  })
+  }
+  storage.watch(activeThemeWatchMap)
 
   // Start initialization but don't wait for it to return the element
   initAssistant().catch((err) =>
@@ -486,12 +508,14 @@ export async function openAssistant(): Promise<void> {
   overlayHost.setAttribute("data-theme", theme)
 
   // Watch for theme changes
-  storage.watch({
+  clearThemeWatch()
+  activeThemeWatchMap = {
     theme: (change) => {
       if (overlayHost)
         overlayHost.setAttribute("data-theme", change.newValue || "light")
     }
-  })
+  }
+  storage.watch(activeThemeWatchMap)
 
   document.body.appendChild(overlayHost)
 

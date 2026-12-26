@@ -73,6 +73,16 @@ export async function performBackgroundLogin(): Promise<LoginResult> {
     const url = new URL(data.ssologinurl.replace(/\\\//g, "/"))
     if (url.protocol !== "https:" || url.hostname !== "zjuam.zju.edu.cn")
       return "unavailable"
+    const serviceParam = url.searchParams.get("service")
+    if (serviceParam && /^[a-z][a-z0-9+.-]*:/i.test(serviceParam)) {
+      const serviceUrl = new URL(serviceParam)
+      if (
+        serviceUrl.protocol !== "https:" ||
+        serviceUrl.hostname !== "zdbk.zju.edu.cn"
+      ) {
+        return "unavailable"
+      }
+    }
     // Follow once: manual redirect responses can hide their status and location.
     const final = await fetch(url.href, {
       redirect: "follow",

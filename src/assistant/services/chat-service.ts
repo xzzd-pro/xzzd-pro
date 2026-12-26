@@ -115,7 +115,8 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
     let abortListener: (() => void) | null = null
     try {
       const stream = (await model.stream(
-        langchainMessages
+        langchainMessages,
+        signal ? { signal } : undefined
       )) as AsyncIterable<any>
       const streamIterator = stream[Symbol.asyncIterator]
         ? stream[Symbol.asyncIterator]()
@@ -153,7 +154,10 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
           [],
           { mode: "full" }
         )
-        const fallbackStream = await model.stream(fallbackMessages)
+        const fallbackStream = await model.stream(
+          fallbackMessages,
+          signal ? { signal } : undefined
+        )
         await consumeStream(fallbackStream)
       } else if (
         shouldRetryTextOnly(apiCode, streamErrMsg) &&
@@ -167,7 +171,10 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
           [],
           { mode: "text_only" }
         )
-        const fallbackStream = await model.stream(fallbackMessages)
+        const fallbackStream = await model.stream(
+          fallbackMessages,
+          signal ? { signal } : undefined
+        )
         await consumeStream(fallbackStream)
       } else {
         throw streamError

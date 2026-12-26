@@ -139,10 +139,17 @@ export function clearSelectedCourseMaterials(): void {
   selectedCourseMaterials.clear()
 }
 
+const COURSE_ID_PATTERN = /^\d+$/
+
+function isValidCourseId(value: string | null | undefined): value is string {
+  return typeof value === "string" && COURSE_ID_PATTERN.test(value)
+}
+
 function getInitialCourseIdFromUrl(): string | null {
   try {
     const params = new URLSearchParams(window.location.search)
-    return params.get("courseId")
+    const raw = params.get("courseId")
+    return isValidCourseId(raw) ? raw : null
   } catch (error) {
     console.error("XZZDPRO: Failed to parse courseId from URL", error)
     return null
@@ -164,24 +171,34 @@ export function syncSidebarCourseActive(courseId: string): void {
   })
 }
 
+const handleSidebarCourseSelect = (event: Event) => {
+  const customEvent = event as CustomEvent<{ courseId?: string }>
+  const courseId = customEvent.detail?.courseId
+  if (!isValidCourseId(courseId)) return
+  void switchCourse(courseId)
+}
+
 /**
  * Listens for course picks from the sidebar and switches the assistant to that course.
  */
 export function bindSidebarCourseSelection(): void {
-  const handleCourseSelect = (event: Event) => {
-    const customEvent = event as CustomEvent<{ courseId?: string }>
-    const courseId = customEvent.detail?.courseId
-    if (!courseId) return
-    void switchCourse(courseId)
-  }
-
   window.removeEventListener(
     "xzzd:assistant-course-select",
-    handleCourseSelect as EventListener
+    handleSidebarCourseSelect
   )
   window.addEventListener(
     "xzzd:assistant-course-select",
-    handleCourseSelect as EventListener
+    handleSidebarCourseSelect
+  )
+}
+
+/**
+ * Removes the sidebar course-selection listener registered by bindSidebarCourseSelection.
+ */
+export function unbindSidebarCourseSelection(): void {
+  window.removeEventListener(
+    "xzzd:assistant-course-select",
+    handleSidebarCourseSelect
   )
 }
 
@@ -303,16 +320,20 @@ export async function initAssistant(): Promise<void> {
   }
 }
 
+let switchCourseGeneration = 0
+
 /**
  * Makes a course active: updates the URL and sidebar, clears selected materials, and loads that course's chat history.
  * @param courseId Id of the course to open; does nothing if it is already active or unknown.
  */
 export async function switchCourse(courseId: string): Promise<void> {
-  if (currentCourseId === courseId) return
+  if (!isValidCourseId(courseId) || currentCourseId === courseId) return
 
-  currentCourseId = courseId
   const course = courses.find((c) => String(c.id) === courseId)
   if (!course) return
+
+  const generation = ++switchCourseGeneration
+  currentCourseId = courseId
 
   try {
     const url = new URL(window.location.href)
@@ -353,6 +374,9 @@ export async function switchCourse(courseId: string): Promise<void> {
   if (mindmapSendBtn) mindmapSendBtn.disabled = false
 
   const session = await loadChatHistory(courseId)
+  if (generation !== switchCourseGeneration || currentCourseId !== courseId) {
+    return
+  }
   const chatMessages = session?.messages || []
   // Note: messages are managed in chatHandler
   // We'll dispatch an event to update messages in chatHandler

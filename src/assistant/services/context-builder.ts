@@ -23,6 +23,7 @@ const SYSTEM_PROMPT_TEMPLATE = `你是一个学习助理，专门帮助学生理
 
 const SUPPORTED_TEXT_LIKE_EXTENSIONS = [
   "pdf",
+  "docx",
   "txt",
   "md",
   "json",
@@ -116,8 +117,8 @@ export async function buildSystemPrompt(
   const contextText = await formatContextToText(context, onProgress)
   return SYSTEM_PROMPT_TEMPLATE.replace(
     "{courseName}",
-    context.courseName
-  ).replace("{context}", contextText)
+    () => context.courseName
+  ).replace("{context}", () => contextText)
 }
 
 /**
@@ -296,6 +297,9 @@ async function formatContextToText(
             ) {
               // Cache hit - use it silently
               line += fileContentCache.get(file.downloadUrl)
+            } else if (visualContentCache.has(file.downloadUrl)) {
+              const visual = visualContentCache.get(file.downloadUrl)
+              line += `  [文件 ${file.name} 为图片PDF，包含 ${visual?.images.length} 页图片，请查看附带的图片内容]`
             } else {
               if (shouldBypassLegacyPlaceholder) {
                 fileContentCache.delete(file.downloadUrl)

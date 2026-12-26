@@ -46,10 +46,37 @@ async function preRegisterUpload(
     }
 
     const data = await response.json()
+    if (
+      typeof data?.id !== "number" ||
+      typeof data?.upload_url !== "string" ||
+      !isHttpsUrl(data.upload_url)
+    ) {
+      console.error(
+        "XZZDPRO Background: invalid upload preregistration payload"
+      )
+      return null
+    }
     return { id: data.id, uploadUrl: data.upload_url }
   } catch (error) {
     console.error("XZZDPRO Background: upload preregistration threw", error)
     return null
+  }
+}
+
+function isHttpsUrl(raw: string): boolean {
+  try {
+    return new URL(raw).protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+function redactUrlForLogs(raw: string): string {
+  try {
+    const parsed = new URL(raw)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return "<invalid-url>"
   }
 }
 
@@ -90,7 +117,15 @@ async function uploadFileContent(
   fileData: UploadFileRequest["fileData"],
   fileName: string
 ): Promise<{ success: boolean; error?: string }> {
-  const bytes = normalizeFileData(fileData)
+  let bytes: Uint8Array
+  try {
+    bytes = normalizeFileData(fileData)
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
   const contentType = getContentType(fileName)
   const blob = new Blob([bytes], { type: contentType })
 
@@ -156,7 +191,7 @@ async function uploadFileContent(
         status: response.status,
         statusText: response.statusText,
         error: errorText,
-        url: uploadUrl
+        url: redactUrlForLogs(uploadUrl)
       })
     } catch (error) {
       const errorMessage =

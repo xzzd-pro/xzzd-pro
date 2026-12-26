@@ -97,11 +97,8 @@ let todosRoot: Root | null = null
 
 function stripHtmlToText(raw: string): string {
   if (!raw) return ""
-  const temp = document.createElement("div")
-  temp.innerHTML = raw
-  return (temp.textContent || temp.innerText || "")
-    .replace(/\u00a0/g, " ")
-    .trim()
+  const parsed = new DOMParser().parseFromString(raw, "text/html")
+  return (parsed.body?.textContent || "").replace(/\u00a0/g, " ").trim()
 }
 
 function normalizeCourseName(raw: string): string {

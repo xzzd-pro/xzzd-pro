@@ -28,7 +28,12 @@ import { hashArrayBuffer, hashString } from "./utils/hash-utils"
 const storage = new Storage({
   area: "local"
 })
-const secureStorage = new SecureStorage()
+const secureStorage = new SecureStorage({
+  area: "local"
+})
+const legacySyncSecureStorage = new SecureStorage({
+  area: "sync"
+})
 
 // Fixed and public, so this only obfuscates the settings at rest; it is not a
 // secret. The protection for the API key is that chrome.storage.local is
@@ -126,26 +131,53 @@ function dedupeUploadHistoryItems(
   )
 }
 
+let legacySyncSettingsMigrated = false
+
 async function initSecureStorage(): Promise<void> {
   await secureStorage.setPassword(SECURE_STORAGE_PASSWORD)
 }
 
+async function migrateLegacySyncSettings(): Promise<string | undefined> {
+  if (legacySyncSettingsMigrated) return undefined
+  legacySyncSettingsMigrated = true
+  try {
+    await legacySyncSecureStorage.setPassword(SECURE_STORAGE_PASSWORD)
+    const legacyData = await legacySyncSecureStorage.get(STORAGE_KEYS.settings)
+    if (legacyData) {
+      await secureStorage.set(STORAGE_KEYS.settings, legacyData)
+      await legacySyncSecureStorage.remove(STORAGE_KEYS.settings)
+      return legacyData
+    }
+  } catch (error) {
+    console.warn("XZZDPRO: Failed to migrate legacy sync settings", error)
+  }
+  return undefined
+}
+
 /**
- * Saves the assistant settings to extension storage.
+ * Saves the assistant settings to extension local storage.
  * @param settings Settings to save.
  */
 export async function saveSettings(settings: AssistantSettings): Promise<void> {
   await initSecureStorage()
   await secureStorage.set(STORAGE_KEYS.settings, JSON.stringify(settings))
+  // Ensure no legacy cloud-synced copy remains after saving locally.
+  try {
+    await legacySyncSecureStorage.remove(STORAGE_KEYS.settings)
+  } catch {
+    // Ignore cleanup errors if sync storage is unavailable.
+  }
 }
 
 /**
- * Loads the assistant settings.
+ * Loads the assistant settings from local extension storage, migrating any legacy sync copy once.
  * @returns Saved settings, or defaults when none exist.
  */
 export async function loadSettings(): Promise<AssistantSettings> {
   await initSecureStorage()
-  const data = await secureStorage.get(STORAGE_KEYS.settings)
+  const data =
+    (await secureStorage.get(STORAGE_KEYS.settings)) ||
+    (await migrateLegacySyncSettings())
   if (data) {
     return JSON.parse(data) as AssistantSettings
   }

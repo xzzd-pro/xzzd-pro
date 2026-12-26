@@ -32,9 +32,14 @@ function sanitizePathSegment(value: string): string {
   const sanitized = value
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
     .replace(/\s+/g, " ")
+    .replace(/^\.+|\.+$/g, "")
     .trim()
 
-  return sanitized || "未命名"
+  if (!sanitized || sanitized === "." || sanitized === "..") {
+    return "未命名"
+  }
+
+  return sanitized
 }
 
 function ensureZipName(value: string): string {
@@ -225,7 +230,7 @@ export async function downloadCoursewareZip({
     throw new Error("No downloadable courseware files")
   }
 
-  const zipEntries: Zippable = {}
+  const zipEntries: Zippable = Object.create(null)
   const usedPaths = new Map<string, number>()
   const failedFiles: string[] = []
   let completed = 0

@@ -1,5 +1,6 @@
 import type { PlasmoMessaging } from "@plasmohq/messaging"
 
+import { isAllowedMessageSender } from "../sender"
 import {
   uploadHomeworkFile,
   type UploadFileRequest,
@@ -12,6 +13,14 @@ import {
  * Responds with the upload id on success, or `{ success: false, error }`.
  */
 const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
+  if (!isAllowedMessageSender(req)) {
+    res.send({
+      success: false,
+      error: "Unauthorized message sender"
+    } satisfies UploadResponse)
+    return
+  }
+
   const body = (req.body || {}) as Partial<UploadFileRequest>
 
   // An empty file encodes to "", which is still a valid payload.

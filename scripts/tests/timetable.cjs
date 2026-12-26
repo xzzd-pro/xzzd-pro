@@ -47,6 +47,7 @@ function harness(finalResponse) {
     }
   })
   const cache = load("src/background/timetable-cache.ts")
+  const sender = load("src/background/sender.ts")
   const saved = new Map()
   const storage = {
     get: async (key) => saved.get(key),
@@ -59,9 +60,11 @@ function harness(finalResponse) {
       require: (name) =>
         name === "../timetable-cache"
           ? cache
-          : name === "@/lib/storage"
-            ? { storage }
-            : access,
+          : name === "../sender"
+            ? sender
+            : name === "@/lib/storage"
+              ? { storage }
+              : access,
       console: { log() {}, warn() {}, error: (...args) => errors.push(args) }
     },
     "\nexport { requestTimetable, getTimetableResponse }; export function setFetch(f: any) { fetchTimetable = f; }"

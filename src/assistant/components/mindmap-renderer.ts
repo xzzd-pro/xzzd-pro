@@ -1,6 +1,8 @@
 import { Transformer } from "markmap-lib"
 import { Markmap } from "markmap-view"
 
+import { sanitizeHtml } from "@/lib/html"
+
 import type { MindmapData } from "../types/mindmap"
 
 type MarkmapInstance = ReturnType<typeof Markmap.create>
@@ -21,6 +23,7 @@ interface MindmapRenderOptions {
 }
 
 interface MindmapNode {
+  content?: string
   payload?: {
     fold?: number
     [key: string]: unknown
@@ -176,10 +179,23 @@ function setFallback(sessionEl: HTMLElement, title: string, message: string) {
   `
 }
 
-let globalMindmapMenuEventsBound = false
+const boundMenuDismissRoots = new WeakSet<Node>()
 
-function closeAllSwitcherMenus(exceptContainer?: HTMLElement): void {
-  document
+function getQueryRoot(node?: HTMLElement | Document | ShadowRoot): ParentNode {
+  if (!node) return document
+  if (node instanceof Document || node instanceof ShadowRoot) return node
+  const rootNode = node.getRootNode?.()
+  if (rootNode instanceof ShadowRoot || rootNode instanceof Document) {
+    return rootNode
+  }
+  return document
+}
+
+function closeAllSwitcherMenus(
+  root?: HTMLElement | Document | ShadowRoot,
+  exceptContainer?: HTMLElement
+): void {
+  getQueryRoot(root)
     .querySelectorAll<HTMLElement>(".mindmap-switcher-container.open")
     .forEach((container) => {
       if (exceptContainer && container === exceptContainer) return
@@ -191,20 +207,35 @@ function closeAllSwitcherMenus(exceptContainer?: HTMLElement): void {
     })
 }
 
-function bindGlobalMenuDismissEvents(): void {
-  if (globalMindmapMenuEventsBound) return
-  globalMindmapMenuEventsBound = true
+function bindGlobalMenuDismissEvents(
+  root: HTMLElement | Document | ShadowRoot
+): void {
+  const queryRoot = getQueryRoot(root)
+  if (boundMenuDismissRoots.has(queryRoot)) return
+  boundMenuDismissRoots.add(queryRoot)
 
-  document.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement | null
-    if (target?.closest(".mindmap-switcher-container")) return
-    closeAllSwitcherMenus()
-  })
+  const handleClick = (event: Event) => {
+    const path = event.composedPath?.() || []
+    const insideSwitcher = path.some(
+      (item) =>
+        item instanceof HTMLElement &&
+        item.classList.contains("mindmap-switcher-container")
+    )
+    if (insideSwitcher) return
+    closeAllSwitcherMenus(queryRoot as Document | ShadowRoot)
+  }
 
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return
-    closeAllSwitcherMenus()
-  })
+  const handleKeydown = (event: Event) => {
+    if ((event as KeyboardEvent).key !== "Escape") return
+    closeAllSwitcherMenus(queryRoot as Document | ShadowRoot)
+  }
+
+  queryRoot.addEventListener("click", handleClick)
+  queryRoot.addEventListener("keydown", handleKeydown)
+  if (queryRoot !== document) {
+    document.addEventListener("click", handleClick)
+    document.addEventListener("keydown", handleKeydown)
+  }
 }
 
 function wireSessionEvents(sessionEl: HTMLElement, messageId: string) {
@@ -226,7 +257,7 @@ function wireSessionEvents(sessionEl: HTMLElement, messageId: string) {
       )
       if (!container) return
       const shouldOpen = !container.classList.contains("open")
-      closeAllSwitcherMenus(shouldOpen ? container : undefined)
+      closeAllSwitcherMenus(sessionEl, shouldOpen ? container : undefined)
       container.classList.toggle("open", shouldOpen)
       actionEl.setAttribute("aria-expanded", shouldOpen ? "true" : "false")
       return
@@ -236,7 +267,7 @@ function wireSessionEvents(sessionEl: HTMLElement, messageId: string) {
       event.preventDefault()
       const selectedId = actionEl.dataset.messageId || ""
       if (!selectedId) return
-      closeAllSwitcherMenus()
+      closeAllSwitcherMenus(sessionEl)
       if (selectedId === messageId) return
       window.dispatchEvent(
         new CustomEvent("xzzd:assistant-mindmap-select", {
@@ -282,7 +313,7 @@ function wireSessionEvents(sessionEl: HTMLElement, messageId: string) {
 
   sessionEl.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return
-    closeAllSwitcherMenus()
+    closeAllSwitcherMenus(sessionEl)
   })
 
   sessionEl.dataset.eventsReady = "true"
@@ -300,7 +331,7 @@ export function renderMindmapTipBubble(
 ): string {
   const title = extractTitle(data)
   return `
-    <div class="message assistant" id="${messageId}">
+    <div class="message assistant" id="${escapeHtml(messageId)}">
       <div class="message-body">
         <div class="mindmap-tip-container">
           <div class="mindmap-tip-icon">
@@ -346,10 +377,12 @@ export function renderMindmapBubble(
     })
     .join("")
 
+  const safeMessageId = escapeHtml(messageId)
+
   return `
-    <div class="message assistant" id="${messageId}">
+    <div class="message assistant" id="${safeMessageId}">
       <div class="message-body">
-        <div class="mindmap-session" data-message-id="${messageId}">
+        <div class="mindmap-session" data-message-id="${safeMessageId}">
           <div class="mindmap-header">
             <div class="mindmap-topic-group">
               <div class="mindmap-switcher-container">
@@ -399,6 +432,14 @@ export function renderMindmapBubble(
   `
 }
 
+function sanitizeMindmapTree(node: MindmapNode): void {
+  walkMindmap(node, (current) => {
+    if (typeof current.content === "string") {
+      current.content = sanitizeHtml(current.content)
+    }
+  })
+}
+
 /**
  * Draws mindmaps with Markmap in sessions that are not rendered yet and binds their toolbar and menus.
  * @param root Element or document to search for sessions.
@@ -407,7 +448,7 @@ export async function hydrateMindmapBubbles(
   root: HTMLElement | Document = document
 ): Promise<void> {
   cleanupDetachedBindings()
-  bindGlobalMenuDismissEvents()
+  bindGlobalMenuDismissEvents(root)
 
   const sessions = Array.from(
     root.querySelectorAll<HTMLElement>(".mindmap-session")
@@ -453,6 +494,7 @@ export async function hydrateMindmapBubbles(
 
     if (!transformer) {
       transformer = new Transformer()
+      transformer.md?.set?.({ html: false })
     }
 
     try {
@@ -463,6 +505,7 @@ export async function hydrateMindmapBubbles(
       }
 
       const transformed = transformer.transform(normalizedMarkdown)
+      sanitizeMindmapTree(transformed.root as unknown as MindmapNode)
       const instance = Markmap.create(
         svg,
         {

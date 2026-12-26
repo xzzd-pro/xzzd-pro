@@ -92,8 +92,23 @@ test("a failed index change does not block later ones", async () => {
 
 test("only well-formed index changes are accepted", () => {
   const { isPayloadIndexOp } = loadIndex()
+  const validEntry = { type: "text", size: 1, createdAt: 1, lastAccessed: 1 }
+  assert.equal(
+    isPayloadIndexOp({ op: "put", id: "a", entry: validEntry }),
+    true
+  )
+  assert.equal(
+    isPayloadIndexOp({ op: "put", id: "__proto__", entry: validEntry }),
+    false
+  )
+  assert.equal(
+    isPayloadIndexOp({ op: "put", id: "a", entry: { type: "invalid" } }),
+    false
+  )
   assert.equal(isPayloadIndexOp({ op: "delete", ids: ["a"] }), true)
+  assert.equal(isPayloadIndexOp({ op: "delete", ids: ["constructor"] }), false)
   assert.equal(isPayloadIndexOp({ op: "touch", id: "a", at: 1 }), true)
+  assert.equal(isPayloadIndexOp({ op: "touch", id: "prototype", at: 1 }), false)
   assert.equal(isPayloadIndexOp({ op: "delete", ids: [1] }), false)
   assert.equal(isPayloadIndexOp({ op: "clear" }), false)
   assert.equal(isPayloadIndexOp(null), false)

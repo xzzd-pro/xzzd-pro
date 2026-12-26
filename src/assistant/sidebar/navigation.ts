@@ -264,9 +264,11 @@ async function loadAssistantCourses(): Promise<void> {
             return
           }
           collapseAssistantCourseSubmenu()
-          window.location.assign(
-            `https://courses.zju.edu.cn/air?courseId=${courseId}`
-          )
+          if (/^\d+$/.test(courseId)) {
+            window.location.assign(
+              `https://courses.zju.edu.cn/air?courseId=${encodeURIComponent(courseId)}`
+            )
+          }
         }
       })
     })
@@ -297,8 +299,10 @@ async function loadAssistantMaterials(courseId?: string): Promise<void> {
   const isCurrent = () =>
     requestId === materialsRequestId && materialListEl.isConnected
 
-  const activeCourseId =
+  const rawCourseId =
     courseId || new URLSearchParams(window.location.search).get("courseId")
+  const activeCourseId =
+    rawCourseId && /^\d+$/.test(rawCourseId) ? rawCourseId : null
   if (!activeCourseId) {
     sidebarMaterialCourseId = null
     selectedSidebarMaterialUrls.clear()

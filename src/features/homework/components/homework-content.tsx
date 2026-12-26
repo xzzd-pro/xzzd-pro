@@ -19,6 +19,7 @@ import {
   uploadHomeworkFile
 } from "@/features/homework/homework-submission"
 import { formatFileSize } from "@/lib/file-format"
+import { sanitizeHtml } from "@/lib/html"
 import { nativeActivityUrl } from "@/lib/native-preview"
 import type {
   HomeworkDetailResponse,
@@ -244,7 +245,7 @@ export function HomeworkContent({
               <div
                 className="rounded-lg bg-card/70 p-4 text-sm leading-7 text-foreground"
                 dangerouslySetInnerHTML={{
-                  __html: homeworkDetail.data.description
+                  __html: sanitizeHtml(homeworkDetail.data.description)
                 }}
               />
             </div>
