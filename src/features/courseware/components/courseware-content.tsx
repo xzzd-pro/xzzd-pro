@@ -1,7 +1,7 @@
-import { Download, Loader2 } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { Download, Loader2 } from "@/components/ui/icons"
 import type { ProcessedCoursewareSection } from "@/types"
 
 import { CoursewareFileItem } from "./courseware-file-item"

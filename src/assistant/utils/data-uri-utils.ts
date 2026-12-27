@@ -1,18 +1,31 @@
-const IMAGE_DATA_URI_REGEX =
-  /^data:image\/(png|jpe?g);base64,([A-Za-z0-9+/]+={0,2})$/i
+const IMAGE_DATA_URI_PREFIX_REGEX = /^data:image\/(png|jpe?g);base64,/i
+const BASE64_BODY_REGEX = /^[A-Za-z0-9+/]+={0,2}$/
 
 /**
- * Checks that a value is a PNG or JPEG data URI with valid base64.
+ * Fast structural validation for PNG/JPEG base64 data URIs without calling `atob()`
+ * on multi-megabyte payloads during page-load hot paths.
+ */
+export function isWellFormedImageDataUri(value: string): boolean {
+  if (!value || typeof value !== "string") return false
+  const prefixMatch = value.match(IMAGE_DATA_URI_PREFIX_REGEX)
+  if (!prefixMatch) return false
+  const payload = value.slice(prefixMatch[0].length)
+  if (!payload || payload.length % 4 !== 0) return false
+  return BASE64_BODY_REGEX.test(payload)
+}
+
+/**
+ * Checks that a value is a PNG or JPEG data URI with valid base64 (full decode check;
+ * use on write/upload paths rather than every page-load read).
  * @param value Value to check.
  * @returns True if it can be sent as an image.
  */
 export function isValidImageDataUri(value: string): boolean {
-  if (!value || typeof value !== "string") return false
-  const match = value.match(IMAGE_DATA_URI_REGEX)
-  if (!match) return false
+  if (!isWellFormedImageDataUri(value)) return false
+  const commaIdx = value.indexOf(",")
   try {
     // Validate base64 payload
-    atob(match[2])
+    atob(value.slice(commaIdx + 1))
     return true
   } catch {
     return false

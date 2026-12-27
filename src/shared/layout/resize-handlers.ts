@@ -41,9 +41,14 @@ async function saveLayoutState(state: Partial<LayoutState>): Promise<void> {
 }
 
 async function loadLayoutState(): Promise<LayoutState> {
+  const preloaded = (globalThis as any).__XZZDPRO_BOOTSTRAP__?.snapshot
+    ?.indexPageLayout
+  if (preloaded && typeof preloaded === "object") {
+    return { ...DEFAULT_LAYOUT, ...preloaded }
+  }
   try {
     const state = await storage.get<LayoutState>(LAYOUT_STORAGE_KEY)
-    return state || DEFAULT_LAYOUT
+    return state ? { ...DEFAULT_LAYOUT, ...state } : DEFAULT_LAYOUT
   } catch (error) {
     console.error("XZZDPRO: Failed to load layout state", error)
     return DEFAULT_LAYOUT

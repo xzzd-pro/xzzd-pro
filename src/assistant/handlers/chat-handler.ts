@@ -58,7 +58,8 @@ import {
   getCurrentCourseName,
   getCurrentSettings,
   getMaterialSelectionKey,
-  getSelectedCourseMaterials
+  getSelectedCourseMaterials,
+  preloadSelectedMaterial
 } from "./course-handler"
 
 type ChatMode = "chat" | "flashcard" | "mindmap"
@@ -959,7 +960,6 @@ function startSelectedMaterialPreload(
   let preloadPromise!: Promise<void>
   preloadPromise = (async () => {
     try {
-      const { preloadSelectedMaterial } = await import("./course-handler")
       await preloadSelectedMaterial(file, materialTitle)
       const current = materialLoadStates.get(selectionKey)
       if (!current || current.promise !== preloadPromise) return

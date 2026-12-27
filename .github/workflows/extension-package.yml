@@ -58,6 +58,10 @@ jobs:
           mkdir -p artifacts/chrome artifacts/firefox
           unzip -q build/chrome-mv3-prod.zip -d artifacts/chrome/
           unzip -q build/firefox-mv3-prod.zip -d artifacts/firefox/
+          for dir in artifacts/chrome artifacts/firefox; do
+            cp LICENSE THIRD_PARTY_NOTICES.md "$dir/"
+            cp -r licenses "$dir/"
+          done
 
       - name: Upload Chrome package
         uses: actions/upload-artifact@v4

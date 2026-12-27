@@ -1,4 +1,7 @@
-import { isValidImageDataUri } from "@/assistant/utils/data-uri-utils"
+import {
+  isValidImageDataUri,
+  isWellFormedImageDataUri
+} from "@/assistant/utils/data-uri-utils"
 import { storage } from "@/lib/storage"
 
 export const PAGE_BACKGROUND_KEY = "pageBackground"
@@ -101,9 +104,12 @@ export async function loadPageBackground(): Promise<{
   ])
   return {
     settings: normalizePageBackground(settings),
-    // Only well-formed base64 images: the value is placed in a CSS url("…").
+    // Structural check avoids decoding up to 5.3 MB synchronously via atob() on every page load;
+    // full atob() validation still runs on write via savePageBackgroundImage().
     image:
-      typeof image === "string" && isValidImageDataUri(image) ? image : null
+      typeof image === "string" && isWellFormedImageDataUri(image)
+        ? image
+        : null
   }
 }
 
@@ -118,8 +124,14 @@ export async function savePageBackground(
 export async function savePageBackgroundImage(
   image: string | null
 ): Promise<void> {
-  if (image) await storage.set(PAGE_BACKGROUND_IMAGE_KEY, image)
-  else await storage.remove(PAGE_BACKGROUND_IMAGE_KEY)
+  if (image) {
+    if (!isValidImageDataUri(image)) {
+      throw new Error("无效的图片数据格式")
+    }
+    await storage.set(PAGE_BACKGROUND_IMAGE_KEY, image)
+  } else {
+    await storage.remove(PAGE_BACKGROUND_IMAGE_KEY)
+  }
 }
 
 /** Frees the space used by the avatar this feature replaced. */

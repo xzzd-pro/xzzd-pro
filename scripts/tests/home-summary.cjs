@@ -12,9 +12,40 @@ const source = ts.transpileModule(
     }
   }
 ).outputText
+const htmlSource = ts.transpileModule(
+  fs.readFileSync("src/lib/html.ts", "utf8"),
+  {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true
+    }
+  }
+).outputText
 function load() {
+  const htmlExports = {}
+  vm.runInNewContext(htmlSource, {
+    exports: htmlExports,
+    HTMLAnchorElement: class {},
+    HTMLAreaElement: class {},
+    require: (name) => {
+      if (name === "dompurify") {
+        return {
+          __esModule: true,
+          default: { sanitize: (x) => x, addHook() {} }
+        }
+      }
+      throw new Error("Unexpected require: " + name)
+    }
+  })
   const exports = {}
-  vm.runInNewContext(source, { exports })
+  vm.runInNewContext(source, {
+    exports,
+    require: (name) => {
+      if (name === "@/lib/html") return htmlExports
+      throw new Error("Unexpected require: " + name)
+    }
+  })
   return exports
 }
 const text = (html) => html.replace(/<[^>]+>/g, "")

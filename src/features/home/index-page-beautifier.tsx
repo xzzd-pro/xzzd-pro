@@ -18,6 +18,13 @@ import {
   setSummaryStat,
   setupQuoteRotation
 } from "@/features/home/home-summary"
+import { filterTodayCourses } from "@/lib/timetable-filter"
+import {
+  formatShanghaiDate,
+  formatTeachingContextLabel,
+  getTeachingContext,
+  type TeachingContext
+} from "@/lib/zju-calendar"
 import {
   createMyCoursesPayload,
   fetchMyCoursesResponse
@@ -95,50 +102,12 @@ let pollingInterval: NodeJS.Timeout | null = null
 let coursesRoot: Root | null = null
 let todosRoot: Root | null = null
 
-function stripHtmlToText(raw: string): string {
-  if (!raw) return ""
-  const parsed = new DOMParser().parseFromString(raw, "text/html")
-  return (parsed.body?.textContent || "").replace(/\u00a0/g, " ").trim()
-}
-
-function normalizeCourseName(raw: string): string {
-  return stripHtmlToText(raw)
-    .replace(/[\(\[\uFF08\u3010][^\)\]\uFF09\u3011]*[\)\]\uFF09\u3011]/g, "")
-    .replace(/[._\-\s]/g, "")
-    .toLowerCase()
-}
-
-function normalizeTeacherName(raw: string): string {
-  return stripHtmlToText(raw)
-    .replace(/[\u3001,\uFF0C\/.\s]/g, "")
-    .toLowerCase()
-}
-
-function generateCourseUrlById(courseId: number): string {
-  if (!courseId) return "#"
-  return `https://courses.zju.edu.cn/course/${courseId}/content#/`
-}
-
-function generateCourseUrl(item: ApiCourseData): string {
-  if (!item.id) {
-    return "#"
-  }
-  return generateCourseUrlById(item.id)
-}
-
-function renderCoursesReact(
-  container: HTMLElement,
-  courses: TodayCourse[],
-  loading: boolean = false,
-  notice?: React.ReactNode
-) {
-  if (!coursesRoot) {
-    coursesRoot = createRoot(container)
-  }
-  coursesRoot.render(
-    <TodayCoursesPanel courses={courses} loading={loading} notice={notice} />
-  )
-}
+// Cached view state for SWR updates, API link enrichment, and midnight rollover
+let lastTimetableData: { kbList?: any[]; xnm?: string; xqm?: string } | null =
+  null
+let lastSavedAt: number | undefined
+let lastApiCourses: ApiCourseData[] = []
+let lastDateKey: string | null = null
 
 function formatSavedAt(savedAt: number): string {
   const date = new Date(savedAt)
@@ -146,30 +115,89 @@ function formatSavedAt(savedAt: number): string {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
 }
 
-// Shown under a cached timetable that could not be refreshed.
-function renderStaleNotice(
-  studentId: string,
-  savedAt: number,
-  reason: "login_required" | "error"
-): React.ReactNode {
-  return (
-    <p className="mt-2 text-xs text-muted-foreground">
-      课表更新于 {formatSavedAt(savedAt)}
-      {reason === "login_required" ? (
-        <>
-          ，教务网登录已失效。
-          <button
-            type="button"
-            className="ml-1 text-primary underline-offset-2 hover:underline"
-            onClick={() => startLogin(studentId)}>
-            登录更新
-          </button>
-        </>
-      ) : (
-        "，暂时无法连接教务网。"
-      )}
-    </p>
+function getEmptyMessageForContext(context: TeachingContext): string {
+  if (context.dayKind === "holiday") return "今日放假，好好休息吧 ~"
+  if (context.dayKind === "vacation") return "假期愉快，暂无常规课程 ~"
+  if (context.dayKind === "exam") return "考试周加油，请留意具体考试安排 ~"
+  return "今天没有课哦 ~"
+}
+
+function renderCoursesReact(
+  container: HTMLElement,
+  options: {
+    courses: TodayCourse[]
+    loading?: boolean
+    refreshing?: boolean
+    studentId: string
+    context: TeachingContext
+    notice?: React.ReactNode
+  }
+) {
+  if (!coursesRoot) {
+    coursesRoot = createRoot(container)
+  }
+  coursesRoot.render(
+    <TodayCoursesPanel
+      courses={options.courses}
+      loading={options.loading ?? false}
+      termLabel={formatTeachingContextLabel(options.context)}
+      calendarNotice={options.context.notice}
+      emptyMessage={getEmptyMessageForContext(options.context)}
+      refreshing={options.refreshing ?? false}
+      onRefresh={() => {
+        void loadAndRenderCourses(options.studentId, true)
+      }}
+      notice={options.notice}
+    />
   )
+}
+
+// Shown under a cached timetable that could not be refreshed or is refreshing in background.
+function renderFooterNotice(options: {
+  studentId: string
+  savedAt?: number
+  stale?: "login_required" | "error"
+  refreshing?: boolean
+}): React.ReactNode {
+  const { studentId, savedAt, stale, refreshing } = options
+  if (stale) {
+    return (
+      <p className="mt-2 text-xs text-muted-foreground">
+        {savedAt ? `课表更新于 ${formatSavedAt(savedAt)}` : "正在展示缓存课表"}
+        {stale === "login_required" ? (
+          <>
+            ，教务网登录已失效。
+            <button
+              type="button"
+              className="ml-1 text-primary underline-offset-2 hover:underline"
+              onClick={() => startLogin(studentId)}>
+              登录更新
+            </button>
+          </>
+        ) : (
+          "，暂时无法连接教务网。"
+        )}
+      </p>
+    )
+  }
+
+  if (refreshing && savedAt) {
+    return (
+      <p className="mt-2 text-xs text-muted-foreground">
+        课表更新于 {formatSavedAt(savedAt)}，正在后台同步最新课表...
+      </p>
+    )
+  }
+
+  if (savedAt) {
+    return (
+      <p className="mt-2 text-xs text-muted-foreground">
+        课表同步于 {formatSavedAt(savedAt)}
+      </p>
+    )
+  }
+
+  return undefined
 }
 
 /**
@@ -224,10 +252,70 @@ function renderLoginPrompt(container: HTMLElement, studentId: string) {
 let pendingCourseLoad: Promise<void> | null = null
 let pageSuspended = false
 let pageGeneration = 0
+let midnightTimer: ReturnType<typeof setTimeout> | null = null
 
 function stopLoginPolling() {
   if (pollingInterval) clearInterval(pollingInterval)
   pollingInterval = null
+}
+
+function clearMidnightTimer() {
+  if (midnightTimer !== null && typeof clearTimeout === "function") {
+    clearTimeout(midnightTimer)
+  }
+  midnightTimer = null
+}
+
+function msUntilNextShanghaiMidnight(nowMs = Date.now()): number {
+  const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const shanghaiMs = nowMs + SHANGHAI_OFFSET_MS
+  const elapsedToday = ((shanghaiMs % DAY_MS) + DAY_MS) % DAY_MS
+  return Math.max(1000, DAY_MS - elapsedToday + 1000)
+}
+
+function renderTimetableSnapshot(
+  container: HTMLElement,
+  studentId: string,
+  data: { kbList?: any[] },
+  options: {
+    savedAt?: number
+    stale?: "login_required" | "error"
+    refreshing?: boolean
+    apiCourses: ApiCourseData[]
+  }
+) {
+  const context = getTeachingContext(new Date())
+  lastDateKey = context.date
+  const filtered = filterTodayCourses(
+    data.kbList || [],
+    context,
+    options.apiCourses
+  )
+  const todayCourses: TodayCourse[] = filtered.map((course) => ({
+    parsedName: course.parsedName,
+    parsedTeacher: course.parsedTeacher,
+    parsedLocation: course.parsedLocation,
+    periodStr: course.periodStr,
+    timeRange: course.timeRange,
+    link: course.link
+  }))
+
+  console.log(`XZZDPRO: Rendering ${todayCourses.length} courses`)
+  renderCoursesReact(container, {
+    courses: todayCourses,
+    loading: false,
+    refreshing: options.refreshing ?? false,
+    studentId,
+    context,
+    notice: renderFooterNotice({
+      studentId,
+      savedAt: options.savedAt,
+      stale: options.stale,
+      refreshing: options.refreshing
+    })
+  })
+  setSummaryStat(document, "courses", todayCourses.length)
 }
 
 function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
@@ -237,8 +325,30 @@ function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
   if (!container) return Promise.resolve()
   const binding = bindLayoutControl("homepage-courses", container)
   if (binding) {
+    const refreshIfDayRolledOver = () => {
+      if (pageSuspended || !container.isConnected) return
+      const currentDateKey = formatShanghaiDate(new Date())
+      if (lastDateKey && currentDateKey !== lastDateKey && lastTimetableData) {
+        renderTimetableSnapshot(container, studentId, lastTimetableData, {
+          savedAt: lastSavedAt,
+          apiCourses: lastApiCourses
+        })
+        void loadAndRenderCourses(studentId)
+      }
+    }
+    const scheduleMidnightRollover = () => {
+      clearMidnightTimer()
+      if (typeof setTimeout !== "function") return
+      midnightTimer = setTimeout(() => {
+        refreshIfDayRolledOver()
+        scheduleMidnightRollover()
+      }, msUntilNextShanghaiMidnight())
+    }
+    scheduleMidnightRollover()
+
     binding.onCleanup(() => {
       stopLoginPolling()
+      clearMidnightTimer()
       pageGeneration++
     })
     window.addEventListener(
@@ -247,6 +357,7 @@ function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
         pageSuspended = true
         pageGeneration++
         stopLoginPolling()
+        clearMidnightTimer()
       },
       { signal: binding.signal }
     )
@@ -254,6 +365,7 @@ function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
       "pageshow",
       (event) => {
         pageSuspended = false
+        scheduleMidnightRollover()
         if (event.persisted) {
           // Wait for the pre-navigation request to settle, then fetch fresh data.
           void (pendingCourseLoad || Promise.resolve()).then(() =>
@@ -263,6 +375,16 @@ function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
       },
       { signal: binding.signal }
     )
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (document.hidden) return
+          refreshIfDayRolledOver()
+        },
+        { signal: binding.signal }
+      )
+    }
   }
   pendingCourseLoad = loadAndRenderCoursesOnce(studentId, pageGeneration, force)
     .catch((error) => {
@@ -276,11 +398,25 @@ function loadAndRenderCourses(studentId: string, force = false): Promise<void> {
   return pendingCourseLoad
 }
 
+function sendTimetableRequest(body: {
+  studentId: string
+  force?: boolean
+  mode: "cache-only" | "refresh" | "auto"
+}) {
+  return sendToBackground({
+    name: "get-courses",
+    body
+  } as any).catch(() => ({
+    status: "error",
+    message: "课表连接已中断，请刷新页面重试。"
+  }))
+}
+
 /**
- * Fetches the timetable (through the background script) and the course list in parallel, matches today's classes to courses, and renders them. On failure, shows the reason in the panel.
- * @param studentId Student id for the timetable.
- * @param generation Load counter; results of an older load are ignored.
- * @param force Ask the academic system even when a recent cached timetable exists.
+ * Fetches the timetable using Stale-While-Revalidate (SWR):
+ * 1. On normal load, reads cache immediately (`cache-only`) without blocking on `my-courses` or ZDBK.
+ * 2. If cache is stale (`needsRefresh`), renders cached classes immediately and silently revalidates in background.
+ * 3. `my-courses` loads in parallel and enriches links/mini-term disambiguation as soon as it arrives.
  */
 async function loadAndRenderCoursesOnce(
   studentId: string,
@@ -295,307 +431,94 @@ async function loadAndRenderCoursesOnce(
     return
   }
 
-  renderCoursesReact(container, [], true)
+  const isStaleGeneration = () =>
+    pageSuspended || generation !== pageGeneration || !container.isConnected
 
-  // Parallel fetch: Background (ZDBK) and API (Courses)
-  const [response, apiCourses] = await Promise.all([
-    sendToBackground({
-      name: "get-courses",
-      body: { studentId, force }
-    } as any).catch(() => ({
-      status: "error",
-      message: "课表连接已中断，请刷新页面重试。"
-    })),
-    fetchCoursesFromApi().catch((e) => {
+  const initialContext = getTeachingContext(new Date())
+  if (force && lastTimetableData) {
+    // Keep existing courses visible during manual refresh instead of flashing skeleton.
+    renderTimetableSnapshot(container, studentId, lastTimetableData, {
+      savedAt: lastSavedAt,
+      refreshing: true,
+      apiCourses: lastApiCourses
+    })
+  } else {
+    renderCoursesReact(container, {
+      courses: [],
+      loading: true,
+      refreshing: force,
+      studentId,
+      context: initialContext
+    })
+  }
+
+  // Start API course fetch in parallel; never block displaying cached timetable on it.
+  let currentRefreshState = false
+  let currentStaleReason: "login_required" | "error" | undefined
+  void fetchCoursesFromApi()
+    .catch((e) => {
       console.warn("XZZDPRO: Failed to fetch API courses", e)
       return [] as ApiCourseData[]
     })
-  ])
-  if (pageSuspended || generation !== pageGeneration || !container.isConnected)
-    return
-
-  console.log("XZZDPRO: Received response from background:", response)
-  console.log("XZZDPRO: Background summary:", {
-    xnm: response?.data?.xnm,
-    xqm: response?.data?.xqm,
-    kbListLength: Array.isArray(response?.data?.kbList)
-      ? response.data.kbList.length
-      : -1
-  })
-  console.log(
-    "XZZDPRO: API courses count:",
-    Array.isArray(apiCourses) ? apiCourses.length : -1
-  )
-
-  if (response && response.status === "ok" && response.data) {
-    // Fresh data means the login worked: stop polling and close its tab.
-    if (!response.stale) {
-      stopLoginPolling()
-      if (loginWindow && !loginWindow.closed) loginWindow.close()
-      loginWindow = null
-    }
-
-    const kbList = response.data.kbList || []
-    const today = new Date()
-    // ZDBK uses 1=Monday, 7=Sunday. JS uses 0=Sunday, 1=Monday.
-    const currentDay = today.getDay() || 7
-
-    // Class to Time mapping
-    const periodTimeMap: { [key: number]: string } = {
-      1: "08:00-08:45",
-      2: "08:50-09:35",
-      3: "10:00-10:45",
-      4: "10:50-11:35",
-      5: "11:40-12:25",
-      6: "13:25-14:05",
-      7: "14:10-14:55",
-      8: "15:15-15:50",
-      9: "16:15-17:00",
-      10: "17:05-17:50",
-      11: "18:30-19:15",
-      12: "19:20-20:05",
-      13: "20:10-20:55"
-    }
-
-    // Helper to parse kcb string
-    const parseKcb = (kcbStr: string) => {
-      if (!kcbStr) return { name: "未知课程", teacher: "", location: "" }
-      const parts = kcbStr
-        .split(/<br\s*\/?>/i)
-        .map((part) => stripHtmlToText(part))
-        .map((part) => part.replace(/zwf.*$/i, "").trim())
-        .filter(Boolean)
-      const name = parts[0] || "未知课程"
-      const teacher = parts[2] || parts[1] || ""
-      const location = parts[3] || ""
-      return { name, teacher, location }
-    }
-
-    const getCandidateCourseNames = (
-      course: any,
-      fallbackName: string
-    ): string[] => {
-      return [
-        fallbackName,
-        course?.kcmc,
-        course?.course_name,
-        course?.courseName,
-        course?.kchmc
-      ]
-        .filter((value): value is string => typeof value === "string")
-        .map((value) => value.trim())
-        .filter(Boolean)
-    }
-
-    const getNormalizedApiCourseNames = (course: ApiCourseData): string[] => {
-      return Array.from(
-        new Set(
-          [course.name, course.display_name]
-            .map(normalizeCourseName)
-            .filter(Boolean)
-        )
-      )
-    }
-
-    const narrowMatchesByTeacher = (
-      matches: ApiCourseData[],
-      teacherName: string
-    ): ApiCourseData[] => {
-      const normalizedTeacher = normalizeTeacherName(teacherName)
-      if (!normalizedTeacher) return matches
-
-      const teacherMatches = matches.filter((apiCourse) =>
-        (apiCourse.instructors || []).some((instructor) => {
-          const apiTeacher = normalizeTeacherName(instructor.name)
-          return (
-            Boolean(apiTeacher) &&
-            (normalizedTeacher.includes(apiTeacher) ||
-              apiTeacher.includes(normalizedTeacher))
-          )
+    .then((courses) => {
+      if (Array.isArray(courses)) {
+        lastApiCourses = courses
+      }
+      if (!isStaleGeneration() && lastTimetableData && courses.length > 0) {
+        renderTimetableSnapshot(container, studentId, lastTimetableData, {
+          savedAt: lastSavedAt,
+          stale: currentStaleReason,
+          refreshing: currentRefreshState,
+          apiCourses: lastApiCourses
         })
-      )
-
-      return teacherMatches.length > 0 ? teacherMatches : matches
-    }
-
-    const findMatchingApiCourse = (
-      course: any,
-      details: { name: string; teacher: string; location: string }
-    ): ApiCourseData | null => {
-      const zdbkNames = Array.from(
-        new Set(
-          getCandidateCourseNames(course, details.name)
-            .map(normalizeCourseName)
-            .filter(Boolean)
-        )
-      )
-
-      if (zdbkNames.length === 0) return null
-
-      const exactMatches = apiCourses.filter((apiCourse) => {
-        const apiNames = getNormalizedApiCourseNames(apiCourse)
-        return apiNames.some((apiName) => zdbkNames.includes(apiName))
-      })
-
-      const narrowedMatches = narrowMatchesByTeacher(
-        exactMatches,
-        details.teacher
-      )
-      if (narrowedMatches.length === 1) {
-        return narrowedMatches[0]
-      }
-
-      if (exactMatches.length > 1) {
-        console.debug(
-          "XZZDPRO: Course link omitted because multiple courses match",
-          {
-            zdbkNames,
-            teacher: details.teacher,
-            candidateCourses: exactMatches.map((apiCourse) => ({
-              id: apiCourse.id,
-              name: apiCourse.name,
-              displayName: apiCourse.display_name
-            }))
-          }
-        )
-      }
-
-      return null
-    }
-
-    const apiCourseIdSet = new Set(apiCourses.map((course) => course.id))
-    const getDirectCourseId = (course: any): number | null => {
-      const idCandidates = [
-        course?.course_id,
-        course?.courseId,
-        course?.kcid,
-        course?.kc_id,
-        course?.courseid,
-        course?.id
-      ]
-
-      for (const candidate of idCandidates) {
-        const id = Number(candidate)
-        if (Number.isInteger(id) && id > 0 && apiCourseIdSet.has(id)) {
-          return id
-        }
-      }
-
-      return null
-    }
-
-    // Filter courses for today
-    let rawCourses = kbList
-      .filter((course: any) => {
-        return course.xqj == currentDay
-      })
-      .map((course: any) => {
-        const details = parseKcb(course.kcb)
-        const startPeriod = parseInt(course.djj)
-        const duration = parseInt(course.skcd)
-        const endPeriod = startPeriod + duration - 1
-
-        let link = "#"
-        if (apiCourses && Array.isArray(apiCourses)) {
-          const directCourseId = getDirectCourseId(course)
-          if (directCourseId) {
-            link = generateCourseUrlById(directCourseId)
-          } else {
-            const matched = findMatchingApiCourse(course, details)
-            if (matched) {
-              link = generateCourseUrl(matched)
-            }
-          }
-        }
-
-        return {
-          ...course,
-          parsedName: details.name,
-          parsedTeacher: details.teacher,
-          parsedLocation: details.location,
-          startPeriod: startPeriod,
-          endPeriod: endPeriod,
-          link: link
-        }
-      })
-      .sort((a: any, b: any) => {
-        return a.startPeriod - b.startPeriod
-      })
-
-    // Merge consecutive courses
-    const mergedCourses: any[] = []
-    if (rawCourses.length > 0) {
-      let current = rawCourses[0]
-      for (let i = 1; i < rawCourses.length; i++) {
-        const next = rawCourses[i]
-        if (
-          current.parsedName === next.parsedName &&
-          current.parsedLocation === next.parsedLocation &&
-          current.endPeriod + 1 === next.startPeriod
-        ) {
-          current.endPeriod = next.endPeriod
-        } else {
-          mergedCourses.push(current)
-          current = next
-        }
-      }
-      mergedCourses.push(current)
-    }
-
-    // Format for display
-    const todayCourses: TodayCourse[] = mergedCourses.map((course: any) => {
-      const startPeriod = course.startPeriod
-      const endPeriod = course.endPeriod
-      const periodStr =
-        startPeriod === endPeriod
-          ? `${startPeriod}`
-          : `${startPeriod}-${endPeriod}`
-
-      let timeRange = ""
-      if (periodTimeMap[startPeriod] && periodTimeMap[endPeriod]) {
-        const startTime = periodTimeMap[startPeriod].split("-")[0]
-        const endTime = periodTimeMap[endPeriod].split("-")[1]
-        timeRange = `${startTime}-${endTime}`
-      } else {
-        timeRange = "时间未知"
-      }
-
-      return {
-        parsedName: course.parsedName,
-        parsedTeacher: course.parsedTeacher,
-        parsedLocation: course.parsedLocation,
-        periodStr,
-        timeRange,
-        link: course.link
       }
     })
 
-    console.log(`XZZDPRO: Rendering ${todayCourses.length} courses`)
-    renderCoursesReact(
-      container,
-      todayCourses,
-      false,
-      response.stale
-        ? renderStaleNotice(studentId, response.savedAt, response.stale)
-        : undefined
-    )
-    setSummaryStat(document, "courses", todayCourses.length)
-  } else if (response && response.status === "login_required") {
-    // Unmount React root if exists, then render login prompt
-    if (coursesRoot) {
-      coursesRoot.unmount()
-      coursesRoot = null
+  const applyResponse = (
+    response: any,
+    options: { refreshing?: boolean } = {}
+  ) => {
+    if (isStaleGeneration()) return
+    currentRefreshState = options.refreshing ?? false
+
+    if (response && response.status === "ok" && response.data) {
+      // Fresh data means the login worked: stop polling and close its tab.
+      if (!response.stale && !response.needsRefresh) {
+        stopLoginPolling()
+        if (loginWindow && !loginWindow.closed) loginWindow.close()
+        loginWindow = null
+      }
+
+      lastTimetableData = response.data
+      lastSavedAt = response.savedAt
+      currentStaleReason = response.stale
+
+      renderTimetableSnapshot(container, studentId, response.data, {
+        savedAt: response.savedAt,
+        stale: response.stale,
+        refreshing: currentRefreshState,
+        apiCourses: lastApiCourses
+      })
+      return
     }
 
-    // The login page opens only when the user asks for it.
-    renderLoginPrompt(container, studentId)
-    setSummaryStat(document, "courses", null)
-  } else {
+    if (response && response.status === "login_required") {
+      if (coursesRoot) {
+        coursesRoot.unmount()
+        coursesRoot = null
+      }
+      lastTimetableData = null
+      renderLoginPrompt(container, studentId)
+      setSummaryStat(document, "courses", null)
+      return
+    }
+
     stopLoginPolling()
     if (coursesRoot) {
       coursesRoot.unmount()
       coursesRoot = null
     }
+    lastTimetableData = null
     container.innerHTML = `
       <p>无法获取课程数据。</p>
       <pre style="font-size:10px;overflow:auto;max-height:100px"></pre>
@@ -605,6 +528,51 @@ async function loadAndRenderCoursesOnce(
     if (detail) detail.textContent = response?.message || "请稍后重试。"
     setSummaryStat(document, "courses", null)
   }
+
+  if (force) {
+    const response = await sendTimetableRequest({
+      studentId,
+      force: true,
+      mode: "refresh"
+    })
+    applyResponse(response)
+    return
+  }
+
+  // SWR Step 1: fast local cache read
+  const cacheResponse = await sendTimetableRequest({
+    studentId,
+    mode: "cache-only"
+  })
+  if (isStaleGeneration()) return
+
+  if (cacheResponse && cacheResponse.status === "miss") {
+    // Cache miss: fetch fresh timetable from background
+    const freshResponse = await sendTimetableRequest({
+      studentId,
+      mode: "refresh"
+    })
+    applyResponse(freshResponse)
+    return
+  }
+
+  if (
+    cacheResponse &&
+    cacheResponse.status === "ok" &&
+    cacheResponse.needsRefresh
+  ) {
+    // Stale cache hit: display immediately, then revalidate in background
+    applyResponse(cacheResponse, { refreshing: true })
+    const refreshed = await sendTimetableRequest({
+      studentId,
+      mode: "refresh"
+    })
+    applyResponse(refreshed, { refreshing: false })
+    return
+  }
+
+  // Fresh cache hit, login_required, or error
+  applyResponse(cacheResponse)
 }
 
 function renderTodosReact(
@@ -736,7 +704,7 @@ export async function indexPageBeautifier(): Promise<void> {
   setupQuoteRotation(root)
   setupBackgroundPicker()
   setupAssistantNavigation()
-  await setupSidebarToggle()
+  void setupSidebarToggle()
 
   console.log("XZZDPRO: 页面骨架渲染完成，开始异步加载数据...")
 

@@ -50,7 +50,17 @@ interface ActivityRow {
   comment?: string
 }
 
-function ActivityScores({ data }: { data: ScoreData }) {
+function ActivityScores({
+  data,
+  loadedTabs,
+  loadingTab,
+  onTabChange
+}: {
+  data: ScoreData
+  loadedTabs?: ReadonlySet<string>
+  loadingTab?: string | null
+  onTabChange?: (tabKey: string) => void
+}) {
   const [activeTab, setActiveTab] = React.useState("homework")
   const homeworkMap = new Map(
     data.homeworkScores?.scores.map((item) => [item.activity_id, item])
@@ -135,19 +145,27 @@ function ActivityScores({ data }: { data: ScoreData }) {
         <span className="score-board-note">— 表示暂无成绩</span>
       </div>
       <div className="score-board-filters" role="group" aria-label="活动类型">
-        {groups.map((group) => (
-          <button
-            key={group.key}
-            type="button"
-            aria-pressed={activeTab === group.key}
-            onClick={() => setActiveTab(group.key)}
-            className={activeTab === group.key ? "is-active" : ""}>
-            {group.label}
-            <span>{group.rows.length}</span>
-          </button>
-        ))}
+        {groups.map((group) => {
+          const isLoaded = !loadedTabs || loadedTabs.has(group.key)
+          return (
+            <button
+              key={group.key}
+              type="button"
+              aria-pressed={activeTab === group.key}
+              onClick={() => {
+                setActiveTab(group.key)
+                onTabChange?.(group.key)
+              }}
+              className={activeTab === group.key ? "is-active" : ""}>
+              {group.label}
+              {isLoaded && <span>{group.rows.length}</span>}
+            </button>
+          )
+        })}
       </div>
-      {active.rows.length ? (
+      {loadingTab === active.key ? (
+        <p className="score-board-empty">正在加载{active.label}成绩...</p>
+      ) : active.rows.length ? (
         <div
           className="score-board-table-scroll"
           tabIndex={0}
@@ -204,7 +222,17 @@ function ActivityScores({ data }: { data: ScoreData }) {
 }
 
 /** Presentation only: consumes server responses without estimating a total score. */
-export function ScoreBoardView({ data }: { data: ScoreData }) {
+export function ScoreBoardView({
+  data,
+  loadedTabs,
+  loadingTab,
+  onTabChange
+}: {
+  data: ScoreData
+  loadedTabs?: ReadonlySet<string>
+  loadingTab?: string | null
+  onTabChange?: (tabKey: string) => void
+}) {
   const settings = data.announceSettings?.announce_score_settings
   const performance = data.performanceScore
   const performancePublished =
@@ -315,7 +343,12 @@ export function ScoreBoardView({ data }: { data: ScoreData }) {
         </section>
       </div>
 
-      <ActivityScores data={data} />
+      <ActivityScores
+        data={data}
+        loadedTabs={loadedTabs}
+        loadingTab={loadingTab}
+        onTabChange={onTabChange}
+      />
 
       <section
         className="score-board-section"

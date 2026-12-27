@@ -1,13 +1,9 @@
-import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
-import {
-  AIMessage,
-  HumanMessage,
-  SystemMessage,
-  type MessageContentComplex
-} from "@langchain/core/messages"
-
 import { getPayload } from "../attachment-payload-store"
-import { createChatModel } from "../providers"
+import {
+  createChatModel,
+  type ChatContentPart,
+  type NativeChatMessage
+} from "../providers"
 import type {
   Attachment,
   ChatMessage,
@@ -68,25 +64,25 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
       )
     }
 
-    const { messages: langchainMessages, hasImageInputs } =
-      await buildLangChainMessages(systemPrompt, messages, visualContext, {
+    const { messages: nativeMessages, hasImageInputs } =
+      await buildNativeMessages(systemPrompt, messages, visualContext, {
         mode: "full"
       })
 
     // Debug log to check identifying structure of messages (without dumping huge base64 strings)
     console.log(
-      "XZZDPRO: LangChain Messages Structure:",
-      langchainMessages.map((m) => ({
-        type: m._getType(),
+      "XZZDPRO: Chat Messages Structure:",
+      nativeMessages.map((m) => ({
+        role: m.role,
         contentLength: Array.isArray(m.content)
           ? m.content.length
           : m.content.length,
         contentTypes: Array.isArray(m.content)
-          ? m.content.map((c: any) => c.type)
+          ? m.content.map((c) => c.type)
           : "string",
         hasImages:
           Array.isArray(m.content) &&
-          m.content.some((c: any) => c.type === "image_url")
+          m.content.some((c) => c.type === "image_url")
       }))
     )
 
@@ -97,7 +93,9 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
 
     let fullResponse = ""
     let hasFirstChunk = false
-    const consumeStream = async (stream: AsyncIterable<any>) => {
+    const consumeStream = async (
+      stream: AsyncIterable<{ content: string }>
+    ) => {
       for await (const chunk of stream) {
         if (signal?.aborted) {
           throw createStreamAbortError()
@@ -112,23 +110,11 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
         onChunk(content)
       }
     }
-    let abortListener: (() => void) | null = null
     try {
-      const stream = (await model.stream(
-        langchainMessages,
+      const stream = model.stream(
+        nativeMessages,
         signal ? { signal } : undefined
-      )) as AsyncIterable<any>
-      const streamIterator = stream[Symbol.asyncIterator]
-        ? stream[Symbol.asyncIterator]()
-        : null
-
-      if (streamIterator && signal) {
-        abortListener = () => {
-          void streamIterator.return?.()
-        }
-        signal.addEventListener("abort", abortListener, { once: true })
-      }
-
+      )
       await consumeStream(stream)
     } catch (streamError: any) {
       if (signal?.aborted || isStreamAbortError(streamError)) {
@@ -148,13 +134,13 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
         onProgress?.(
           "检测到模型网关错误(50507)，正在自动重试（不附带图片上下文）"
         )
-        const { messages: fallbackMessages } = await buildLangChainMessages(
+        const { messages: fallbackMessages } = await buildNativeMessages(
           systemPrompt,
           messages,
           [],
           { mode: "full" }
         )
-        const fallbackStream = await model.stream(
+        const fallbackStream = model.stream(
           fallbackMessages,
           signal ? { signal } : undefined
         )
@@ -165,23 +151,19 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
         fullResponse.length === 0
       ) {
         onProgress?.("检测到图片输入不兼容，正在自动重试（文本优先模式）")
-        const { messages: fallbackMessages } = await buildLangChainMessages(
+        const { messages: fallbackMessages } = await buildNativeMessages(
           systemPrompt,
           messages,
           [],
           { mode: "text_only" }
         )
-        const fallbackStream = await model.stream(
+        const fallbackStream = model.stream(
           fallbackMessages,
           signal ? { signal } : undefined
         )
         await consumeStream(fallbackStream)
       } else {
         throw streamError
-      }
-    } finally {
-      if (abortListener && signal) {
-        signal.removeEventListener("abort", abortListener)
       }
     }
 
@@ -263,7 +245,7 @@ export async function generateResponse(
   const model = createChatModel(provider, config)
   const systemPrompt = await buildSystemPrompt(context, onProgress)
   const visualContext = getVisualContext(context)
-  const { messages: langchainMessages } = await buildLangChainMessages(
+  const { messages: nativeMessages } = await buildNativeMessages(
     systemPrompt,
     messages,
     visualContext,
@@ -273,7 +255,7 @@ export async function generateResponse(
   const sanitizedConfig = { ...config, apiKey: "***" }
   console.info("Config:", JSON.stringify(sanitizedConfig, null, 2))
 
-  const response = await model.invoke(langchainMessages)
+  const response = await model.invoke(nativeMessages)
   const content = typeof response.content === "string" ? response.content : ""
 
   console.info("XZZDPRO: API Response (Invoke):", content)
@@ -323,22 +305,22 @@ function truncateAttachmentText(text: string, maxChars: number): string {
  * @param options "full" sends images; "text_only" replaces them with text placeholders (or extracted PDF text) for models without image input.
  * @returns The messages and whether any image is included.
  */
-async function buildLangChainMessages(
+async function buildNativeMessages(
   systemPrompt: string,
   messages: ChatMessage[],
   visualContext: VisualContent[],
   options: { mode: BuildMode }
 ): Promise<{
-  messages: Array<SystemMessage | HumanMessage | AIMessage>
+  messages: NativeChatMessage[]
   hasImageInputs: boolean
 }> {
-  const result: Array<SystemMessage | HumanMessage | AIMessage> = [
-    new SystemMessage(systemPrompt)
+  const result: NativeChatMessage[] = [
+    { role: "system", content: systemPrompt }
   ]
   let hasImageInputs = false
 
   if (options.mode === "full" && visualContext.length > 0) {
-    const imageContent: MessageContentComplex[] = [
+    const imageContent: ChatContentPart[] = [
       { type: "text", text: "以下是课程资料图片，请根据这些图片内容回答问题：" }
     ]
 
@@ -356,19 +338,19 @@ async function buildLangChainMessages(
       }
     }
 
-    if (imageContent.some((part: any) => part?.type === "image_url")) {
-      result.push(new HumanMessage({ content: imageContent as any }))
-      result.push(
-        new AIMessage(
+    if (imageContent.some((part) => part.type === "image_url")) {
+      result.push({ role: "user", content: imageContent })
+      result.push({
+        role: "assistant",
+        content:
           "好的，我已经接收了课程资料的图片内容，请随时针对这些图片提问。"
-        )
-      )
+      })
     }
   }
 
   for (const msg of messages) {
     if (msg.role === "user") {
-      const content: MessageContentComplex[] = []
+      const content: ChatContentPart[] = []
 
       if (msg.content) {
         content.push({ type: "text", text: msg.content })
@@ -453,10 +435,10 @@ async function buildLangChainMessages(
       }
 
       if (content.length > 0) {
-        result.push(new HumanMessage({ content: content as any }))
+        result.push({ role: "user", content })
       }
     } else {
-      result.push(new AIMessage(msg.content))
+      result.push({ role: "assistant", content: msg.content })
     }
   }
 

@@ -12,7 +12,6 @@ import {
   PAGE_BACKGROUND_KEY,
   PAGE_TINTS,
   prepareBackgroundImage,
-  removeLegacyAvatar,
   savePageBackground,
   savePageBackgroundImage,
   type PageBackgroundSettings,
@@ -289,7 +288,6 @@ export function setupBackgroundPicker(): void {
   const binding = bindLayoutControl("page-background", container)
   if (!binding) return
 
-  removeLegacyAvatar()
   const root = createRoot(container)
   binding.onCleanup(() => root.unmount())
   root.render(React.createElement(BackgroundPicker))

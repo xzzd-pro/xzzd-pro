@@ -2,10 +2,12 @@ import type { PlasmoCSConfig } from "plasmo"
 
 import { coursewareBeautifier } from "@/features/courseware/courseware-beautifier"
 import { homeworkBeautifier } from "@/features/homework/homework-beautifier"
+import { getActivityTypeFromIndex } from "@/shared/api/cache"
 import { createBeautifierInjector } from "@/shared/content-scripts/create-beautifier-injector"
 import {
   detectActivityType,
   getActivityIdFromUrl,
+  getCourseIdFromUrl,
   getUserId
 } from "@/shared/course-detail/course-detail-helpers"
 
@@ -39,6 +41,7 @@ const LearningActivityPageInjector = createBeautifierInjector({
     return false
   },
   beautify: async () => {
+    const courseId = getCourseIdFromUrl()
     const activityId = getActivityIdFromUrl()
 
     if (!activityId) {
@@ -46,13 +49,20 @@ const LearningActivityPageInjector = createBeautifierInjector({
       return
     }
 
-    const userId = await getUserId()
-    if (!userId) {
-      console.error("XZZDPRO: 无法获取用户ID")
-      return
+    // Fast path: check cross-page Learning Activity Type Index to skip serial getUserId + detectActivityType!
+    let activityType: "courseware" | "homework" | "unknown" | null = courseId
+      ? await getActivityTypeFromIndex(courseId, activityId)
+      : null
+
+    if (!activityType) {
+      const userId = await getUserId()
+      if (!userId) {
+        console.error("XZZDPRO: 无法获取用户ID")
+        return
+      }
+      activityType = await detectActivityType(activityId, userId)
     }
 
-    const activityType = await detectActivityType(activityId, userId)
     console.log("XZZDPRO: 检测到活动类型:", activityType)
 
     if (activityType === "courseware") {

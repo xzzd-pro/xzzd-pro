@@ -2,6 +2,8 @@
  * UI utility functions for the assistant
  */
 
+import { escapeHtml } from "@/lib/html"
+
 import { renderChatMessage } from "../components/assistant-page-helpers"
 import {
   hydrateFlashcardBubbles,
@@ -40,15 +42,6 @@ interface AssistantConfirmOptions {
   confirmText?: string
   cancelText?: string
   danger?: boolean
-}
-
-function escapeHtml(value: string): string {
-  return (value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
 }
 
 const FLASHCARD_EMPTY_STATE_HTML = `

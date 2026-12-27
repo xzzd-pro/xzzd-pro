@@ -78,6 +78,7 @@ function harness(
         if (name === "react") return react
         if (name === "@/lib/native-preview")
           return load("src/lib/native-preview.ts")
+        if (name === "@/lib/perf") return { markPerf() {} }
         if (name === "@/lib/storage") return { storage: {} }
         if (name === "@/lib/font-loader")
           return { loadBrandFont: () => Promise.resolve() }

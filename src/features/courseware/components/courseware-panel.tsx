@@ -1,4 +1,3 @@
-import { ChevronDown, Download, Loader2 } from "lucide-react"
 import * as React from "react"
 
 import { Badge } from "@/components/ui/badge"
@@ -9,6 +8,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger
 } from "@/components/ui/collapsible"
+import { ChevronDown, Download, Loader2 } from "@/components/ui/icons"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fetchCoursewares } from "@/features/courseware/courseware-api"
 import { downloadCoursewareZip } from "@/features/courseware/courseware-download"

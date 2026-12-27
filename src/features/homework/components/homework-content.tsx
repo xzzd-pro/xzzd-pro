@@ -1,3 +1,6 @@
+import * as React from "react"
+
+import { Button } from "@/components/ui/button"
 import {
   Download,
   FileDown,
@@ -5,10 +8,7 @@ import {
   Upload,
   X,
   type LucideIcon
-} from "lucide-react"
-import * as React from "react"
-
-import { Button } from "@/components/ui/button"
+} from "@/components/ui/icons"
 import { NativePreviewButton } from "@/components/ui/native-preview-button"
 import {
   createSubmissionUpload,
@@ -47,21 +47,75 @@ function appendSelectedFiles(current: File[], incoming: File[]): File[] {
   return next
 }
 
-async function fetchHomeworkDetail(
+// Module-level caches keep detail & submission data across Collapsible unmountOnExit cycles.
+const homeworkDetailCache = new Map<number, HomeworkDetailResponse | null>()
+const homeworkDetailInflight = new Map<
+  number,
+  Promise<HomeworkDetailResponse | null>
+>()
+const homeworkSubmissionsCache = new Map<string, HomeworkSubmission[]>()
+const homeworkSubmissionsInflight = new Map<
+  string,
+  Promise<HomeworkSubmission[]>
+>()
+
+function getCachedHomeworkDetail(
   activityId: number
 ): Promise<HomeworkDetailResponse | null> {
-  try {
-    const response = await fetch(
-      `https://courses.zju.edu.cn/api/activities/${activityId}`
-    )
-
-    if (!response.ok) return null
-
-    return response.json()
-  } catch (error) {
-    console.error("XZZDPRO: failed to fetch homework detail", error)
-    return null
+  if (homeworkDetailCache.has(activityId)) {
+    return Promise.resolve(homeworkDetailCache.get(activityId) ?? null)
   }
+  const existing = homeworkDetailInflight.get(activityId)
+  if (existing) return existing
+
+  const promise = fetch(
+    `https://courses.zju.edu.cn/api/activities/${activityId}`
+  )
+    .then(async (response) => {
+      if (!response.ok) return null
+      const data: HomeworkDetailResponse = await response.json()
+      homeworkDetailCache.set(activityId, data)
+      return data
+    })
+    .catch((error) => {
+      console.error("XZZDPRO: failed to fetch homework detail", error)
+      return null
+    })
+    .finally(() => {
+      homeworkDetailInflight.delete(activityId)
+    })
+
+  homeworkDetailInflight.set(activityId, promise)
+  return promise
+}
+
+function getCachedHomeworkSubmissions(
+  activityId: number,
+  userId: string,
+  forceRefresh = false
+): Promise<HomeworkSubmission[]> {
+  const key = `${userId}:${activityId}`
+  if (!forceRefresh && homeworkSubmissionsCache.has(key)) {
+    return Promise.resolve(homeworkSubmissionsCache.get(key)!)
+  }
+  if (!forceRefresh) {
+    const existing = homeworkSubmissionsInflight.get(key)
+    if (existing) return existing
+  }
+
+  const promise = fetchHomeworkSubmissions(activityId, userId)
+    .then((list) => {
+      homeworkSubmissionsCache.set(key, list)
+      return list
+    })
+    .finally(() => {
+      if (homeworkSubmissionsInflight.get(key) === promise) {
+        homeworkSubmissionsInflight.delete(key)
+      }
+    })
+
+  homeworkSubmissionsInflight.set(key, promise)
+  return promise
 }
 
 /**
@@ -140,19 +194,47 @@ export function HomeworkContent({
   const fileInputRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => {
-    setDetailLoading(true)
-    setSubmissionsLoading(true)
+    let active = true
+    const subKey = `${userId}:${homework.id}`
+    const cachedDetail = homeworkDetailCache.has(homework.id)
+      ? homeworkDetailCache.get(homework.id) ?? null
+      : undefined
+    const cachedSubs = homeworkSubmissionsCache.get(subKey)
 
-    Promise.all([
-      fetchHomeworkDetail(homework.id),
-      fetchHomeworkSubmissions(homework.id, userId)
-    ]).then(([detail, submissionData]) => {
-      setHomeworkDetail(detail)
-      setSubmissions(submissionData)
+    if (cachedDetail !== undefined) {
+      setHomeworkDetail(cachedDetail)
       setDetailLoading(false)
+    } else {
+      setDetailLoading(true)
+    }
+
+    if (cachedSubs !== undefined) {
+      setSubmissions(cachedSubs)
       setSubmissionsLoading(false)
-    })
+    } else {
+      setSubmissionsLoading(true)
+    }
+
+    if (cachedDetail === undefined || cachedSubs === undefined) {
+      void Promise.all([
+        cachedDetail !== undefined
+          ? Promise.resolve(cachedDetail)
+          : getCachedHomeworkDetail(homework.id),
+        cachedSubs !== undefined
+          ? Promise.resolve(cachedSubs)
+          : getCachedHomeworkSubmissions(homework.id, userId)
+      ]).then(([detail, submissionData]) => {
+        if (!active) return
+        setHomeworkDetail(detail)
+        setSubmissions(submissionData)
+        setDetailLoading(false)
+        setSubmissionsLoading(false)
+      })
+    }
     setOptimisticSubmittedFiles(null)
+    return () => {
+      active = false
+    }
   }, [homework.id, userId])
 
   const latestSubmittedFiles = mergeSubmittedFiles(
@@ -214,7 +296,11 @@ export function HomeworkContent({
         uploads: uploadedFiles
       })
 
-      const newSubmissions = await fetchHomeworkSubmissions(homework.id, userId)
+      const newSubmissions = await getCachedHomeworkSubmissions(
+        homework.id,
+        userId,
+        true
+      )
       setSubmissions(newSubmissions)
       window.setTimeout(() => setSubmitStatus("idle"), 2000)
       return

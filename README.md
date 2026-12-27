@@ -1,170 +1,165 @@
 # XZZD-Pro
 
-XZZD-Pro 是一个面向学在浙大（`courses.zju.edu.cn`）的浏览器扩展，主要支持 Chrome / Edge，也可在 Firefox 中安装。
-它直接在原页面生效；页面美化不需要登录任何第三方平台，学习助理需要你自备 AI 服务商的 API Key。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Manifest V3](https://img.shields.io/badge/Manifest-V3-green.svg)](package.json)
+[![Browser: Chrome / Edge / Firefox](https://img.shields.io/badge/Browser-Chrome%20%7C%20Edge%20%7C%20Firefox-orange.svg)](#安装方式非开发者)
+
+XZZD-Pro 是一个面向浙江大学「学在浙大」（`courses.zju.edu.cn`）的浏览器扩展，主要支持 Chrome / Edge，也可在 Firefox 中安装。
+扩展直接在原页面生效：界面美化与课表/待办整合无需登录任何第三方平台；内置 AI 学习助理支持自备各主流模型服务商的 API Key。
 
 ## 为什么做这个项目
 
 在日常使用学在浙大时，常见问题包括：
 
 - 查找课程与课件路径较长，点击次数多，资源获取效率低
-- 作业、公告、讨论区等模块割裂，页面切换频繁
+- 作业、公告、课表等模块割裂，页面切换频繁
 - 缺乏清晰的复习路径与框架，复习方向不够明确
 
-XZZD-Pro 的目标是把这些高频痛点收敛到一个更顺手的使用体验里。
+XZZD-Pro 将这些高频痛点收敛到一个更顺手、更高效的学习界面中。
 
 ## 主要功能
 
 ### 1. 界面与流程重构
 
-- 主页重排，集中展示今日课程与作业 DDL，支持快速跳转
-- 公告页区分已读 / 未读，优先提示新消息
-- 课程列表支持实时搜索、按学期筛选，课程卡片显示上课学期
-- 课程详情页优化课件下载（支持勾选后打包下载）、作业提交和成绩查看；为保证小测安全，“小测”会回到学在浙大原页面作答
-
-![主页重排示意图](./assets/screenshots/home.jpg)
-![公告页示意图](./assets/screenshots/notifications.jpg)
-![课程搜索页示意图](./assets/screenshots/course.jpg)
-![课程概览示意图](./assets/screenshots/course-overview.jpg)
-![课件下载示意图](./assets/screenshots/courseware.jpg)
-![作业提交示意图](./assets/screenshots/homework.jpg)
+- **智能主页**：集中展示今日课程与作业 DDL，内置浙江大学官方校历（精确区分秋 / 冬 / 春 / 夏四小学期、单双周、考试周、节假日与调休补课），支持课表缓存与一键刷新
+- **公告中心**：区分已读 / 未读，优先提示新消息
+- **课程列表**：支持实时搜索、按学期筛选，课程卡片显示上课学期与时间
+- **课程详情**：优化课程概览、课件批量打包下载、作业提交与成绩查看；为保证测验安全，“小测”保留学在浙大原页面作答
 
 ### 2. 内置 AI 学习助理
 
-- 可直接使用当前课程资料进行问答
-- 支持生成思维导图与闪卡，辅助复习
+- 可直接基于当前课程资料进行问答
+- 支持生成**思维导图**与**复习闪卡**
 - 支持自定义 API Key，不依赖原有“浙大先生”
-- 支持多模型与多平台接入：GPT、Claude、Gemini，以及硅基流动、OpenRouter、阿里云等
-- 注意 AI 功能不支持ppt格式文件输入，仅支持pdf/pptx/docx等文本格式文件输入
+- 支持多模型与多平台接入：OpenAI（GPT）、Anthropic（Claude）、Google（Gemini），以及硅基流动、OpenRouter、阿里云等 OpenAI 兼容平台
+- 文本解析支持 `pdf` / `pptx` / `docx` 等格式（不支持旧版 `.ppt` 二进制格式）
 
-数据说明：学习助理会把课程名、课件内容（文字或页面图片）、对话记录和你上传的附件，从浏览器直接发送给你选择的 AI 服务商。没有勾选资料时会发送整门课的全部资料，只想用部分资料请先在侧边栏“资料选择”中勾选。扩展不会发送你的姓名、学号、成绩、作业提交记录或学在浙大登录信息，API Key 只保存在本机；除学习助理外，扩展不会上传任何数据。
+### 3. 个性化与效率体验
 
-![AI 闪卡示意图](./assets/screenshots/ai-flashcards.png)
-![AI思维导图示意图](./assets/screenshots/ai-mindmaps.png)
+- 深浅色主题切换；支持自定义纯色背景或本地上传背景图片
+- 侧边栏支持折叠、宽度拖拽与状态持久化
+- 主页组件支持拖拽调整分栏比例
+- 扩展弹窗中支持随时开启 / 关闭美化功能
 
-### 3. 其他能力
+## 界面预览
 
-- 深浅色主题切换；页面背景可选背景色或上传背景图片（图片只保存在本机）
-- 侧边栏支持折叠、宽度拖拽、状态持久化
-- 主页组件支持拖拽分栏
-- 插件选项中支持关闭美化功能
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <strong>首页 · 今日课程与待办</strong><br />
+      <img src="assets/screenshots/home.jpg" alt="主页重排示意图" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>公告页 · 已读 / 未读分组</strong><br />
+      <img src="assets/screenshots/notifications.jpg" alt="公告页示意图" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>课程列表 · 搜索与学期筛选</strong><br />
+      <img src="assets/screenshots/course.jpg" alt="课程搜索页示意图" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>课程概览 · 教师与待办聚合</strong><br />
+      <img src="assets/screenshots/course-overview.jpg" alt="课程概览示意图" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>课件下载 · 章节浏览与批量打包</strong><br />
+      <img src="assets/screenshots/courseware.jpg" alt="课件下载示意图" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>作业提交 · 要求与批改记录</strong><br />
+      <img src="assets/screenshots/homework.jpg" alt="作业提交示意图" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>AI 学习助理 · 复习闪卡</strong><br />
+      <img src="assets/screenshots/ai-flashcards.png" alt="AI 闪卡示意图" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>AI 学习助理 · 思维导图</strong><br />
+      <img src="assets/screenshots/ai-mindmaps.png" alt="AI 思维导图示意图" width="100%" />
+    </td>
+  </tr>
+</table>
 
-## 贡献者名单
+<p align="center">
+  <a href="assets/screenshots/">查看仓库内全部原始截图</a>
+  ·
+  <a href="https://cdn.jsdelivr.net/gh/xzzd-pro/xzzd-pro@master/assets/screenshots/">CDN 备用图片目录（GitHub 图片加载缓慢时可用）</a>
+</p>
 
-感谢以下同学为项目做出的贡献：
+## 隐私与数据存储
 
-[@NoughtQ](https://github.com/NoughtQ)
-[@Ch3ngJY](https://github.com/Ch3ngJY)
-[@RanderDouble](https://github.com/RanderDouble)
-
-## TODO
-
-- [x] 修复公式显示问题
-- [x] 完善使用文档
-- [x] **修复关闭插件按钮失效**
-- [x] 报错修复
-- [x] 黑夜模式修复
-- [x] 预览附件页面全屏
-- [x] 课程搜索界面完善
-- [x] 课程概览界面逻辑重构
-- [ ] 增加作业DDL缓存功能
-- [ ] 增加新增DDL功能
-- [x] 增加课件批量下载
-- [ ] 浏览器适配（Safari；Firefox 签名后可长期安装）
-- [ ] 上架应用商店（Chrome / Edge / Firefox）
-
-## 技术栈
-
-- `Plasmo`（浏览器扩展框架）
-- `React 18` + `TypeScript`
-- `Tailwind CSS` + `shadcn/ui`
-- `@plasmohq/storage` / `@plasmohq/messaging`
-- `LangChain` provider SDK（OpenAI / Anthropic / Gemini / OpenRouter / DeepSeek 等）
+- **本地存储**：主题偏好、布局尺寸、已读状态、课表缓存、自定义背景图及 AI API Key 均仅保存在本机浏览器存储中。
+- **与学校服务交互**：课程查询、课表获取、作业上传与提交等功能直接由浏览器与学在浙大（`courses.zju.edu.cn`）、浙江大学教务系统（`zdbk.zju.edu.cn`）及其授权上传服务通信。
+- **AI 请求范围**：仅在你主动使用 AI 学习助理时，扩展会将课程名、所选课件内容（文字或页面图片）、对话记录和你上传的附件直接由浏览器发送给你配置的 AI 服务商。未勾选具体资料时会使用整门课程资料；如需限定范围，请在侧边栏“资料选择”中手动勾选，并避免在对话或附件中包含不必要的个人敏感信息。
+- **第三方资源说明**：部分公式渲染（`latex.codecogs.com`）与 PDF 中文 CMap 资源加载（`unpkg.com`）会请求对应外部静态服务。本项目自身不运营任何用于收集用户学习数据的后台服务器。
 
 ## 安装方式（非开发者）
 
-本项目尚未在插件平台上架
+本项目目前尚未在各浏览器应用商店上架，请通过 Releases 离线安装。
 
 ### 1. Chrome / Edge 离线安装
 
-1. 在[release界面](https://github.com/xzzd-pro/xzzd-pro/releases)下载最新版扩展包
+1. 前往 [Releases 页面](https://github.com/xzzd-pro/xzzd-pro/releases) 下载最新版扩展包。
 2. 打开扩展管理页：
-   - Chrome: `chrome://extensions/`
-   - Edge: `edge://extensions/`
-3. 开启开启“开发者模式”。
-4. 点击“加载已解压的扩展程序”，选择解压后的目录；或者直接将扩展包拖进本界面进行安装
+   - Chrome：`chrome://extensions/`
+   - Edge：`edge://extensions/`
+3. 开启“开发者模式”。
+4. 点击“加载已解压的扩展程序”并选择解压后的目录，或直接将扩展包拖入扩展管理页面完成安装。
 
 ### 2. Firefox 安装
 
-1. 在[release界面](https://github.com/xzzd-pro/xzzd-pro/releases)下载最新版扩展包
+1. 前往 [Releases 页面](https://github.com/xzzd-pro/xzzd-pro/releases) 下载最新版 Firefox 扩展包。
 2. 打开 `about:debugging#/runtime/this-firefox`。
 3. 点击“Load Temporary Add-on”。
-4. 选择 `build/firefox-mv3-prod/manifest.json` 完成临时安装。
+4. 选择解压目录中的 `manifest.json`（本地构建为 `build/firefox-mv3-prod/manifest.json`）完成临时安装。
 
-> 注意Firefox 的临时安装在浏览器重启后会失效，需要重新加载。
+> 注意：Firefox 的临时安装在浏览器重启后会失效，需要重新加载。
 
-### 学习助理配置
+### 3. 学习助理配置
 
-在第一次对话前，请在对应的设置里添加API提供商和对应的APIKey
+首次使用 AI 学习助理前，请在助理设置中添加你的 AI 服务商和对应的 API Key。
 
 ## 开发与构建
 
+### 技术栈
+
+- `Plasmo`（MV3 浏览器扩展框架）
+- `React 18` + `TypeScript`
+- `Tailwind CSS` + `shadcn/ui`
+- `@plasmohq/storage` / `@plasmohq/messaging`
+- 原生 Fetch + WHATWG SSE 流式客户端（支持 OpenAI / Anthropic / Gemini / OpenRouter / DeepSeek 等协议）
+
 ### 1. 安装依赖
 
-项目使用 `pnpm@10.34.5`。若本机 pnpm 未自动切换版本，可运行 `pnpm dlx pnpm@10.34.5 install --frozen-lockfile`。运行开发脚本不会自动重装依赖；依赖清单变更后请显式重新安装。
+项目使用 `pnpm@10.34.5`。若本机 pnpm 未自动切换版本，可运行 `pnpm dlx pnpm@10.34.5 install --frozen-lockfile`。
 
 ```bash
 pnpm install
 ```
 
-### 2. 开发模式（Chrome / Edge）
+### 2. 开发模式
 
 ```bash
-pnpm dev
+pnpm dev           # Chrome / Edge（产物：build/chrome-mv3-dev）
+pnpm dev:firefox   # Firefox（产物：build/firefox-mv3-dev）
 ```
 
-- 打开 `chrome://extensions/`（Edge 为 `edge://extensions/`）
-- 开启开发者模式
-- 点击“加载已解压的扩展程序”
-- 选择 `build/chrome-mv3-dev`
+在扩展管理页开启“开发者模式”并加载 `build/chrome-mv3-dev` 即可实时调试。
 
 ### 3. 生产构建
 
 ```bash
-pnpm build
+pnpm build          # Chrome / Edge（产物：build/chrome-mv3-prod）
+pnpm build:firefox  # Firefox（产物：build/firefox-mv3-prod）
 ```
 
-默认产物目录：
-
-- `build/chrome-mv3-prod`
-
-## 项目结构（核心目录）
-
-```text
-src/
-  assistant/      学习助理核心逻辑（provider、上下文、聊天）
-  background/     扩展后台脚本（上传等）
-  components/     React 组件与 UI 组件
-  contents/       各页面内容脚本入口
-  features/       各页面的挂载逻辑与业务组件
-  shared/
-    layout/       两类页面共用的页头、侧栏、主题与布局拖拽
-    course-detail/ 单门课程的页面骨架、活动识别与面板挂载
-    content-scripts/ 内容脚本初始化、重试与页面清理
-    api/          共用接口请求
-  lib/            存储、主题、文件格式等基础工具
-  styles/         全局与页面样式
-  types/          类型定义
-build/
-  chrome-mv3-dev/  开发构建产物
-  chrome-mv3-prod/ 生产构建产物
-```
-
-全局页面包括主页、动态和课程列表；课程详情页包括概览、课件、作业、小测和成绩。学习助理的侧栏资料交互位于 `src/assistant/sidebar/`，公共布局不依赖其业务实现。术语见 [CONTEXT.md](./CONTEXT.md)。
-
-### 重构回归检查
-
-使用已经安装的依赖运行，不需要新增测试工具：
+### 4. 格式检查、测试与类型检查
 
 ```bash
 pnpm format:check
@@ -172,17 +167,79 @@ pnpm test
 pnpm typecheck
 ```
 
-类型检查依赖 Plasmo 生成的 `.plasmo/index.d.ts`，首次运行前请先执行一次 `pnpm build` 或 `pnpm dev`。
+> 类型检查依赖 Plasmo 生成的 `.plasmo/index.d.ts`，首次运行前请先执行一次 `pnpm build` 或 `pnpm dev`。
 
-布局控件重复初始化时复用当前绑定，页面移除时清理绑定；页面初始化失败最多尝试三次。回归测试覆盖初始化重试、请求乱序及布局监听的生命周期。
-
-### 课程详情本地预览
+### 5. 课程详情本地预览
 
 运行 `node scripts/preview/build.cjs`，打开生成的 `build/course-detail-preview/index.html`。通过查询参数 `?page=materials`、`?page=homework`、`?page=grades` 或 `?page=courses` 切换页面，追加 `&theme=dark` 查看深色模式。
 
-预览使用真实组件和模拟数据，不连接学校 API；下载、提交和扩展消息功能不用于此预览。真实功能需在登录后的学在浙大页面验证。
+## 项目结构
 
-## 反馈与共建
+```text
+xzzd-pro/
+├── assets/                   # 图标与 README 预览截图
+├── licenses/                 # 第三方字体等专项许可文本
+├── scripts/                  # 构建脚本、本地预览与自动化测试
+│   ├── preview/              # 课程详情离线预览构建器
+│   └── tests/                # Node 原生回归测试套件
+└── src/
+    ├── contents/             # Plasmo 内容脚本入口（按页面路由挂载）
+    ├── background/           # 后台脚本（教务课表拉取/缓存、文件抓取、上传）
+    ├── popup/                # 扩展弹窗开关
+    ├── assets/               # 源码直接引用的子集化 Web 字体
+    ├── features/             # 页面级业务模块
+    │   ├── home/             # 主页（今日课程、待办、摘要与语录）
+    │   ├── bulletin/         # 公告动态
+    │   ├── courses/          # 课程列表与课程概览
+    │   ├── courseware/       # 课件浏览、预览与批量打包下载
+    │   ├── homework/         # 作业查看与提交
+    │   ├── score-board/      # 成绩面板
+    │   └── air/              # /air 路由挂载与编排
+    ├── assistant/            # AI 学习助理子系统（独立于普通页面业务）
+    │   ├── components/       # 聊天、思维导图、闪卡渲染器
+    │   ├── handlers/         # 课程/会话/设置处理器
+    │   ├── providers/        # 多模型 Provider 适配层
+    │   ├── services/         # 对话、上下文构造、文件解析与存储
+    │   ├── sidebar/          # 侧栏课程与资料选择交互
+    │   ├── styles/           # 助理专属样式
+    │   └── utils/            # 助理内部工具
+    ├── shared/               # 跨页面应用基础设施
+    │   ├── api/              # 学在浙大共用接口与缓存
+    │   ├── content-scripts/  # 注入重试、路由监听与生命周期清理
+    │   ├── course-detail/    # 课程详情页公共骨架与活动识别
+    │   └── layout/           # 页头、侧栏、主题切换与拖拽分栏
+    ├── lib/                  # 无页面依赖的底层纯工具
+    │   ├── zju-calendar.ts   # 浙江大学四小学期校历与调休规则
+    │   ├── timetable-filter.ts # 今日课程过滤（小学期/周次/单双周）
+    │   ├── html.ts           # 统一 HTML 转义与 DOMPurify 净化
+    │   ├── storage.ts        # 公共 Storage 实例
+    │   ├── class-times.ts    # 上课节次与时间格式化
+    │   └── ...               # 字体加载、主题同步、原生预览等
+    ├── components/ui/        # 通用 React UI 组件（shadcn/ui）
+    ├── styles/               # 全局与页面样式
+    └── types/                # TypeScript 类型定义
+```
 
-项目仍在持续迭代中，欢迎通过 Issue / PR 提出新想法与 Bug 反馈。
-如果你也想要一个更好用、更顺手的学在浙大体验，欢迎试用 XZZD-Pro。
+依赖方向约定：`contents` → `features / assistant` → `shared` → `lib`。术语说明详见 [CONTEXT.md](./CONTEXT.md)。
+
+## Roadmap
+
+- [ ] 增加作业 DDL 本地缓存功能
+- [ ] 支持自定义新增个人 DDL
+- [ ] 拓展浏览器适配（Safari；Firefox 正式签名以便长期安装）
+- [ ] 上架浏览器扩展商店（Chrome Web Store / Edge Add-ons / Firefox Add-ons）
+
+## 贡献者与共建
+
+感谢以下同学为项目做出的贡献：
+
+[@NoughtQ](https://github.com/NoughtQ) · [@Ch3ngJY](https://github.com/Ch3ngJY) · [@RanderDouble](https://github.com/RanderDouble)
+
+项目持续迭代中，欢迎通过 Issue / PR 反馈问题或提交新功能。
+
+## 开源许可
+
+- 本项目的原创源代码采用 [MIT License](./LICENSE) 开源。
+- 项目内嵌的霞鹜文楷屏幕阅读版（LXGW WenKai Screen）采用 [SIL Open Font License 1.1](./licenses/LXGW-WenKai-Screen-OFL.txt)，仅针对扩展 Web 渲染进行了字符集子集化与 WOFF2 格式转换。
+- 其他第三方开源组件与资源许可详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- 本项目为非官方开源项目，与浙江大学及“学在浙大”平台无隶属关系。

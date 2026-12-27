@@ -1,5 +1,8 @@
 // lib/course-detail-helpers.ts - Shared helpers for all course detail pages
 
+import { escapeHtml } from "@/lib/html"
+import { markPerf } from "@/lib/perf"
+import { fetchWithSWR, recordActivityTypes } from "@/shared/api/cache"
 import { getCurrentUserId } from "@/shared/api/current-user"
 import { suppressAirChatbot } from "@/shared/content-scripts/page-lifecycle"
 
@@ -33,22 +36,64 @@ export function getActivityIdFromUrl(): string | null {
   return activityMatch ? activityMatch[1] : null
 }
 
+const COURSE_DETAIL_FRESH_MS = 30 * 60 * 1000
+const COURSE_DETAIL_MAX_AGE_MS = 24 * 60 * 60 * 1000
+const cachedCourseDetail = new Map<string, any>()
+
+/**
+ * Fetches `/api/courses/:courseId` once per page visit with inflight deduplication
+ * and cross-page `chrome.storage.local` SWR so breadcrumb title loading and course
+ * overview share a single request and benefit from hot cache across course tabs.
+ */
+export function fetchCourseDetailShared(courseId: string): Promise<any | null> {
+  if (!courseId) return Promise.resolve(null)
+  if (cachedCourseDetail.has(courseId)) {
+    return Promise.resolve(cachedCourseDetail.get(courseId))
+  }
+
+  return fetchWithSWR<any>({
+    scope: "public",
+    key: `course:${courseId}`,
+    freshMs: COURSE_DETAIL_FRESH_MS,
+    maxAgeMs: COURSE_DETAIL_MAX_AGE_MS,
+    tags: [`course:${courseId}`],
+    fetcher: async () => {
+      try {
+        const response = await fetch(
+          `https://courses.zju.edu.cn/api/courses/${courseId}`
+        )
+        if (!response.ok) return null
+        const data = await response.json()
+        if (data && typeof data === "object") {
+          cachedCourseDetail.set(courseId, data)
+          return data
+        }
+        return null
+      } catch (error) {
+        console.error("XZZDPRO: 获取课程详情时出错", error)
+        return null
+      }
+    }
+  }).then((data) => {
+    if (data && typeof data === "object") {
+      cachedCourseDetail.set(courseId, data)
+    }
+    return data
+  })
+}
+
 /**
  * Fetches the name of the course in the current URL.
  * @returns The course name, or "课程" if it cannot be loaded.
  */
-export async function getCourseName(): Promise<string> {
+export async function getCourseName(
+  courseIdOverride?: string
+): Promise<string> {
   try {
-    const courseId = getCourseIdFromUrl()
+    const courseId = courseIdOverride ?? getCourseIdFromUrl()
     if (!courseId) return "课程"
-
-    const response = await fetch(
-      `https://courses.zju.edu.cn/api/courses/${courseId}`
-    )
-    if (!response.ok) return "课程"
-
-    const data = await response.json()
-    return data.display_name || "课程"
+    const data = await fetchCourseDetailShared(courseId)
+    return data?.display_name || data?.name || "课程"
   } catch (error) {
     console.error("XZZDPRO: 获取课程名称时出错", error)
     return "课程"
@@ -87,11 +132,15 @@ export async function detectActivityType(
     const data = await response.json()
 
     // If returns "未找到资源" message, it's a courseware page
-    if (data.message && data.message.includes("未找到资源")) {
-      return "courseware"
+    const detected =
+      data.message && data.message.includes("未找到资源")
+        ? "courseware"
+        : "homework"
+    const courseId = getCourseIdFromUrl()
+    if (courseId) {
+      void recordActivityTypes(courseId, [{ activityId, type: detected }])
     }
-
-    return "homework"
+    return detected
   } catch (error) {
     console.error("XZZDPRO: 检测活动类型时出错", error)
     return "unknown"
@@ -173,12 +222,6 @@ export function renderCourseDetailPage(
 ): string {
   const header = renderHeader({ showUsername: false })
   const sidebar = renderCourseDetailSidebar(courseId, currentPage)
-  const escapeText = (value: string) =>
-    value
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
   const descriptions: Record<string, string> = {
     materials: "按章节浏览课程资料，预览或下载所需文件。",
     homework: "查看作业要求、提交记录与批改结果。",
@@ -196,9 +239,9 @@ export function renderCourseDetailPage(
           <nav class="course-detail-breadcrumb" aria-label="当前位置">
             <a href="https://courses.zju.edu.cn/user/courses#/">我的课程</a>
             <span aria-hidden="true">/</span>
-            <span class="course-detail-course-name">${escapeText(courseName)}</span>
+            <span class="course-detail-course-name">${escapeHtml(courseName)}</span>
           </nav>
-          <h1>${escapeText(pageTitle)}</h1>
+          <h1>${escapeHtml(pageTitle)}</h1>
           ${descriptions[currentPage] ? `<p>${descriptions[currentPage]}</p>` : ""}
         </header>
         <div class="widget-card content-card course-detail-panel">
@@ -256,11 +299,16 @@ export async function mountCourseDetailPage({
   const root = document.createElement("div")
   root.className = "xzzdpro-root xzzdpro"
 
-  const resolvedCourseName = courseName ?? (await getCourseName())
+  // Mount the page shell synchronously without blocking on `/api/courses/:id`.
+  const initialCourseName =
+    courseName ??
+    cachedCourseDetail.get(courseId)?.display_name ??
+    cachedCourseDetail.get(courseId)?.name ??
+    "课程"
 
   root.innerHTML = renderCourseDetailPage(
     courseId,
-    resolvedCourseName,
+    initialCourseName,
     currentPage,
     pageTitle,
     contentHtml
@@ -270,11 +318,23 @@ export async function mountCourseDetailPage({
   document.body.classList.add("xzzdpro-body", "xzzdpro")
 
   setupCourseDetailLayout()
+  markPerf(`course-${currentPage}`, "shell-mounted")
+
+  const titleElement = root.querySelector<HTMLElement>(
+    ".course-detail-course-name"
+  )
+  if (courseName === undefined && titleElement) {
+    void getCourseName(courseId).then((resolvedName) => {
+      if (titleElement.isConnected && resolvedName) {
+        titleElement.textContent = resolvedName
+      }
+    })
+  }
 
   return {
     courseId,
     root,
-    titleElement: root.querySelector(".course-detail-course-name"),
+    titleElement,
     contentSection: document.querySelector(".content-section.active"),
     getMountPoint: (id: string) => document.getElementById(id)
   }

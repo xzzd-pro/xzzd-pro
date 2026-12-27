@@ -6,7 +6,7 @@ import {
   deletePayload,
   estimatePayloadBytes,
   gcPayloads,
-  peekPayload,
+  hasPayloads,
   putPayload
 } from "./attachment-payload-store"
 import {
@@ -427,20 +427,23 @@ async function migrateLegacyHistoryItem(
 async function refreshHistoryStatus(
   items: AssistantUploadHistoryItem[]
 ): Promise<AssistantUploadHistoryItem[]> {
-  const results: AssistantUploadHistoryItem[] = []
-  for (const item of items) {
+  const refs = items
+    .map((item) => item.payloadRef)
+    .filter((ref): ref is string => Boolean(ref))
+  const existingRefs = await hasPayloads(refs)
+
+  return items.map((item) => {
     if (!item.payloadRef) {
-      if (item.status === "session_only") {
-        results.push({ ...item, status: "session_only" })
-      } else {
-        results.push({ ...item, status: "missing" })
+      return {
+        ...item,
+        status: item.status === "session_only" ? "session_only" : "missing"
       }
-      continue
     }
-    const payload = await peekPayload(item.payloadRef)
-    results.push({ ...item, status: payload ? "ready" : "missing" })
-  }
-  return results
+    return {
+      ...item,
+      status: existingRefs.has(item.payloadRef) ? "ready" : "missing"
+    }
+  })
 }
 
 async function pruneHistoryIndex(

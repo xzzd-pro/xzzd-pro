@@ -1,3 +1,4 @@
+import { escapeHtml } from "@/lib/html"
 import { bindLayoutControl } from "@/shared/layout/bindings"
 import {
   SIDEBAR_DEFAULT_WIDTH,
@@ -163,15 +164,32 @@ export function setupAssistantNavigation(): void {
         const customEvent = event as CustomEvent<{ courseId?: string }>
         const courseId = customEvent.detail?.courseId
         if (!courseId) return
-        void loadAssistantMaterials(courseId)
+        // Only eagerly fetch sidebar materials when the material submenu is open;
+        // otherwise clear course selection state and load lazily on first expand.
+        if (materialNavItem.classList.contains("expanded")) {
+          void loadAssistantMaterials(courseId)
+        } else {
+          sidebarMaterialCourseId = null
+          selectedSidebarMaterialUrls.clear()
+        }
       },
       { signal }
     )
   }
 
-  loadAssistantCourses()
-  if (materialNavItem && materialSubmenu) {
-    loadAssistantMaterials()
+  // Lazy-load assistant courses & materials: on non-assistant pages, wait until
+  // the user actually expands the submenu (eliminates redundant my-courses fetches
+  // on Home, Bulletin, and Course List pages). On `/air`, the submenu starts
+  // expanded, so load courses after first paint.
+  if (navItem.classList.contains("expanded")) {
+    void loadAssistantCourses()
+  }
+  if (
+    materialNavItem &&
+    materialSubmenu &&
+    materialNavItem.classList.contains("expanded")
+  ) {
+    void loadAssistantMaterials()
   }
 
   flashcardToggleBtn?.addEventListener(
@@ -277,15 +295,6 @@ async function loadAssistantCourses(): Promise<void> {
     console.error("XZZDPRO: Failed to load assistant courses", error)
     courseListEl.innerHTML = '<div class="submenu-error">加载课程失败</div>'
   }
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
 }
 
 /**

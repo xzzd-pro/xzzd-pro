@@ -219,6 +219,28 @@ export async function putPayload(
 }
 
 /**
+ * Batch-checks which payload ids exist using only the lightweight index
+ * (1 storage read instead of N full-payload reads).
+ */
+export async function hasPayloads(ids: string[]): Promise<Set<string>> {
+  const validIds = ids.filter(Boolean)
+  if (validIds.length === 0) return new Set()
+  try {
+    await migrateLegacyPayloads()
+    const index = await readIndex()
+    const present = new Set<string>()
+    for (const id of validIds) {
+      if (Object.prototype.hasOwnProperty.call(index, id)) {
+        present.add(id)
+      }
+    }
+    return present
+  } catch {
+    return new Set()
+  }
+}
+
+/**
  * Reads a payload without updating its last-access time.
  * @param id Payload id.
  * @returns The payload, or null if it is missing or cannot be read.

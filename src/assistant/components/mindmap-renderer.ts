@@ -1,15 +1,16 @@
-import { Transformer } from "markmap-lib"
-import { Markmap } from "markmap-view"
-
-import { sanitizeHtml } from "@/lib/html"
+import { escapeHtml } from "@/lib/html"
 
 import type { MindmapData } from "../types/mindmap"
-
-type MarkmapInstance = ReturnType<typeof Markmap.create>
+import {
+  createMindmapView,
+  parseMarkdownToMindmapTree,
+  type MindmapTreeNode,
+  type MindmapViewInstance
+} from "./mindmap-engine"
 
 interface MindmapBinding {
   svg: SVGSVGElement
-  instance: MarkmapInstance
+  instance: MindmapViewInstance
 }
 
 interface MindmapOption {
@@ -22,29 +23,13 @@ interface MindmapRenderOptions {
   activeId?: string
 }
 
-interface MindmapNode {
-  content?: string
-  payload?: {
-    fold?: number
-    [key: string]: unknown
-  }
-  children?: MindmapNode[]
-}
+type MindmapNode = MindmapTreeNode
 
 const DEFAULT_TITLE = "学习导图"
 const mindmapBindings = new Map<string, MindmapBinding>()
 
 function clampText(text: string): string {
   return text ?? ""
-}
-
-function escapeHtml(text: string): string {
-  return clampText(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
 }
 
 function safeJson(data: unknown): string {
@@ -432,16 +417,8 @@ export function renderMindmapBubble(
   `
 }
 
-function sanitizeMindmapTree(node: MindmapNode): void {
-  walkMindmap(node, (current) => {
-    if (typeof current.content === "string") {
-      current.content = sanitizeHtml(current.content)
-    }
-  })
-}
-
 /**
- * Draws mindmaps with Markmap in sessions that are not rendered yet and binds their toolbar and menus.
+ * Draws interactive SVG mindmaps in sessions that are not rendered yet and binds their toolbar and menus.
  * @param root Element or document to search for sessions.
  */
 export async function hydrateMindmapBubbles(
@@ -454,8 +431,6 @@ export async function hydrateMindmapBubbles(
     root.querySelectorAll<HTMLElement>(".mindmap-session")
   ).filter((el) => !el.dataset.ready)
   if (!sessions.length) return
-
-  let transformer: Transformer | null = null
 
   for (const sessionEl of sessions) {
     const messageId =
@@ -492,11 +467,6 @@ export async function hydrateMindmapBubbles(
       continue
     }
 
-    if (!transformer) {
-      transformer = new Transformer()
-      transformer.md?.set?.({ html: false })
-    }
-
     try {
       const previous = mindmapBindings.get(messageId)
       if (previous) {
@@ -504,18 +474,11 @@ export async function hydrateMindmapBubbles(
         mindmapBindings.delete(messageId)
       }
 
-      const transformed = transformer.transform(normalizedMarkdown)
-      sanitizeMindmapTree(transformed.root as unknown as MindmapNode)
-      const instance = Markmap.create(
-        svg,
-        {
-          autoFit: false,
-          duration: 250,
-          zoom: true,
-          pan: true
-        },
-        transformed.root
-      )
+      const treeRoot = parseMarkdownToMindmapTree(normalizedMarkdown)
+      const instance = createMindmapView(svg, treeRoot, {
+        zoom: true,
+        pan: true
+      })
 
       mindmapBindings.set(messageId, { svg, instance })
       window.setTimeout(() => {

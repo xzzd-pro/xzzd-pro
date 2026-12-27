@@ -203,65 +203,116 @@ export function ScoreBoardPanel({ courseId }: ScoreBoardPanelProps) {
   const [data, setData] = React.useState<ScoreData | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
+  const [loadedTabs, setLoadedTabs] = React.useState<Set<string>>(
+    () => new Set(["homework"])
+  )
+  const [loadingTab, setLoadingTab] = React.useState<string | null>(null)
+  const inflightTabsRef = React.useRef<Set<string>>(new Set())
 
   React.useEffect(() => {
-    async function loadScores() {
+    let active = true
+    inflightTabsRef.current.clear()
+    setLoadedTabs(new Set(["homework"]))
+    setLoadingTab(null)
+
+    async function loadInitialScores() {
       setIsLoading(true)
       setError(null)
 
       try {
-        const userId = await getUserId()
-        if (!userId) {
+        // Launch all 5 first-screen requests in parallel; hidden tabs (exam/classroom/forum/questionnaire)
+        // load lazily on first tab switch (reduces initial requests from 10 to 5 and stages from 3 to 1).
+        const userAndRollcalls = getUserId().then(async (uid) => {
+          if (!uid) return { uid: null, rollcalls: [] as RollcallItem[] }
+          return { uid, rollcalls: await fetchRollcalls(courseId, uid) }
+        })
+
+        const [
+          announceSettings,
+          performanceScore,
+          customScoreItems,
+          homeworkScores,
+          rollcallResult
+        ] = await Promise.all([
+          fetchAnnounceScoreSettings(courseId),
+          fetchPerformanceScore(courseId),
+          fetchCustomScoreItems(courseId),
+          fetchHomeworkScores(courseId),
+          userAndRollcalls
+        ])
+
+        if (!active) return
+        if (!rollcallResult.uid) {
           setError("无法获取用户信息")
           return
         }
 
-        const [
-          announceSettings,
-          rollcalls,
-          performanceScore,
-          customScoreItems,
-          homeworkScores,
-          examScores,
-          exams,
-          forumScores,
-          classroomScores,
-          questionnaireScores
-        ] = await Promise.all([
-          fetchAnnounceScoreSettings(courseId),
-          fetchRollcalls(courseId, userId),
-          fetchPerformanceScore(courseId),
-          fetchCustomScoreItems(courseId),
-          fetchHomeworkScores(courseId),
-          fetchExamScores(courseId),
-          fetchExams(courseId),
-          fetchForumScores(courseId),
-          fetchClassroomExamScores(courseId),
-          fetchQuestionnaireScores(courseId)
-        ])
-
         setData({
           announceSettings,
-          rollcalls,
+          rollcalls: rollcallResult.rollcalls,
           performanceScore,
           customScoreItems,
           homeworkScores,
-          examScores,
-          exams,
-          forumScores,
-          classroomScores,
-          questionnaireScores
+          examScores: null,
+          exams: [],
+          forumScores: [],
+          classroomScores: [],
+          questionnaireScores: []
         })
       } catch (err) {
+        if (!active) return
         setError("加载成绩数据失败，请刷新重试")
         console.error("XZZDPRO: 加载成绩时出错", err)
       } finally {
-        setIsLoading(false)
+        if (active) setIsLoading(false)
       }
     }
 
-    loadScores()
+    void loadInitialScores()
+    return () => {
+      active = false
+    }
   }, [courseId])
+
+  const handleTabChange = React.useCallback(
+    (tabKey: string) => {
+      if (loadedTabs.has(tabKey) || inflightTabsRef.current.has(tabKey)) return
+      inflightTabsRef.current.add(tabKey)
+      setLoadingTab(tabKey)
+
+      const loadTab = async () => {
+        try {
+          if (tabKey === "exam") {
+            const [examScores, exams] = await Promise.all([
+              fetchExamScores(courseId),
+              fetchExams(courseId)
+            ])
+            setData((prev) => (prev ? { ...prev, examScores, exams } : prev))
+          } else if (tabKey === "classroom") {
+            const classroomScores = await fetchClassroomExamScores(courseId)
+            setData((prev) => (prev ? { ...prev, classroomScores } : prev))
+          } else if (tabKey === "forum") {
+            const forumScores = await fetchForumScores(courseId)
+            setData((prev) => (prev ? { ...prev, forumScores } : prev))
+          } else if (tabKey === "questionnaire") {
+            const questionnaireScores = await fetchQuestionnaireScores(courseId)
+            setData((prev) => (prev ? { ...prev, questionnaireScores } : prev))
+          }
+          setLoadedTabs((prev) => {
+            const next = new Set(prev)
+            next.add(tabKey)
+            return next
+          })
+        } finally {
+          inflightTabsRef.current.delete(tabKey)
+          setLoadingTab((current) => (current === tabKey ? null : current))
+        }
+      }
+
+      void loadTab()
+    },
+    [courseId, loadedTabs]
+  )
 
   if (isLoading) {
     return <ScoreBoardSkeleton />
@@ -281,5 +332,12 @@ export function ScoreBoardPanel({ courseId }: ScoreBoardPanelProps) {
     )
   }
 
-  return <ScoreBoardView data={data} />
+  return (
+    <ScoreBoardView
+      data={data}
+      loadedTabs={loadedTabs}
+      loadingTab={loadingTab}
+      onTabChange={handleTabChange}
+    />
+  )
 }

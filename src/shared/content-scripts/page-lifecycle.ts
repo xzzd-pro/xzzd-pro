@@ -1,3 +1,5 @@
+import { subscribeDocumentMutations } from "@/shared/layout/bindings"
+
 /**
  * Removes the course site's floating AI chatbot widget from the page.
  */
@@ -7,21 +9,26 @@ export function removeAirChatbot(): void {
   })
 }
 
+let activeChatbotTimer: number | undefined
+let activeUnsubscribe: (() => void) | null = null
+
 /**
- * Removes the chatbot widget and keeps removing it if the site re-adds it.
+ * Removes the chatbot widget and keeps removing it if the site re-adds it,
+ * reusing the single shared document MutationObserver from `bindings.ts`.
  * @param durationMs How long to keep watching, in ms.
  */
 export function suppressAirChatbot(durationMs: number = 5000): void {
   removeAirChatbot()
 
-  const observer = new MutationObserver(() => {
-    removeAirChatbot()
-  })
+  activeUnsubscribe?.()
+  if (activeChatbotTimer !== undefined) {
+    window.clearTimeout(activeChatbotTimer)
+  }
 
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true
-  })
-
-  window.setTimeout(() => observer.disconnect(), durationMs)
+  activeUnsubscribe = subscribeDocumentMutations(removeAirChatbot)
+  activeChatbotTimer = window.setTimeout(() => {
+    activeUnsubscribe?.()
+    activeUnsubscribe = null
+    activeChatbotTimer = undefined
+  }, durationMs)
 }

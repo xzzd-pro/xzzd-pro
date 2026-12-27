@@ -4,6 +4,8 @@
  * the date beneath it, and a random 竺可桢 quote on the side.
  */
 
+import { escapeHtml } from "@/lib/html"
+
 export type SummaryStat = "courses" | "dueSoon" | "overdue"
 
 /** undefined = not loaded yet, null = failed to load; both leave their clause out. */
@@ -123,13 +125,6 @@ export function countDeadlines(daysLeft: Array<number | null>): {
   return { dueSoon, overdue }
 }
 
-const escapeText = (value: string) =>
-  value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-
 const isCount = (value: number | null | undefined): value is number =>
   typeof value === "number"
 
@@ -158,7 +153,7 @@ export function composeSummary(
       `<span class="home-summary-alert"><strong>${overdue}</strong> 项已过期</span>`
     )
   }
-  const lead = `<span class="home-summary-greet">${escapeText(greeting)}</span>`
+  const lead = `<span class="home-summary-greet">${escapeHtml(greeting)}</span>`
   // The clauses sit two steps below the greeting; only their numbers keep the full size.
   return clauses.length
     ? `${lead}<span class="home-summary-detail">，${clauses.join("，")}</span>`
@@ -170,7 +165,7 @@ export function renderSummaryHeading(now = new Date()): string {
   const greeting = getGreeting(now)
   return `
     <div class="home-summary-main">
-      <h2 class="home-summary-title" data-greeting="${escapeText(greeting)}" aria-live="polite">${composeSummary(greeting, {})}</h2>
+      <h2 class="home-summary-title" data-greeting="${escapeHtml(greeting)}" aria-live="polite">${composeSummary(greeting, {})}</h2>
       <p class="home-summary-date">${formatLongDate(now)}</p>
     </div>
   `
@@ -203,9 +198,9 @@ const quoteTitle = (quote: Quote) => `${quote.text} —— ${quote.source}
 /** A random quote; click (or Enter/Space when focused) swaps it via setupQuoteRotation. */
 export function renderQuote(quote: Quote = pickRandomQuote()): string {
   return `
-    <figure class="home-summary-quote" role="button" tabindex="0" aria-label="换一句语录" title="${escapeText(quoteTitle(quote))}">
-      <blockquote>${escapeText(quote.text)}</blockquote>
-      <figcaption>—— ${escapeText(quote.source)}</figcaption>
+    <figure class="home-summary-quote" role="button" tabindex="0" aria-label="换一句语录" title="${escapeHtml(quoteTitle(quote))}">
+      <blockquote>${escapeHtml(quote.text)}</blockquote>
+      <figcaption>—— ${escapeHtml(quote.source)}</figcaption>
     </figure>
   `
 }

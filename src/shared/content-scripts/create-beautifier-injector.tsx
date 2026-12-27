@@ -4,6 +4,7 @@ import { useStorage } from "@plasmohq/storage/hook"
 
 import { loadBrandFont } from "@/lib/font-loader"
 import { isNativePreviewPage } from "@/lib/native-preview"
+import { markPerf } from "@/lib/perf"
 import { storage } from "@/lib/storage"
 import {
   applyThemeToDocument,
@@ -20,7 +21,11 @@ if (nativePreview) {
 }
 
 if (!nativePreview) {
-  bootstrapStoredTheme(storage)
+  // If document_start bootstrap already prefetched & applied theme, avoid a duplicate read.
+  const bootstrapSnapshot = (globalThis as any).__XZZDPRO_BOOTSTRAP__?.snapshot
+  if (!bootstrapSnapshot?.ready) {
+    bootstrapStoredTheme(storage)
+  }
   void loadBrandFont()
 }
 
@@ -101,6 +106,7 @@ export function createBeautifierInjector({
       }
 
       document.body?.classList.remove("xzzdpro-disabled")
+      markPerf(pageName, "preferences-ready")
     }, [beautifyEnabled, isLoading, shouldSkip, theme])
 
     return null

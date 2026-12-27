@@ -5,7 +5,10 @@ import { getDeadlineInfo } from "@/components/ui/todo-list"
 import { fetchCoursewares } from "@/features/courseware/courseware-api"
 import { escapeHtml, sanitizeHtml } from "@/lib/html"
 import { fetchTodos } from "@/shared/api/todos"
-import { mountCourseDetailPage } from "@/shared/course-detail/course-detail-helpers"
+import {
+  fetchCourseDetailShared,
+  mountCourseDetailPage
+} from "@/shared/course-detail/course-detail-helpers"
 
 import {
   formatRelativeDay,
@@ -105,19 +108,7 @@ export function renderOverviewLoading(): string {
 }
 
 async function fetchCourseData(courseId: string): Promise<CourseData | null> {
-  try {
-    const response = await fetch(
-      `https://courses.zju.edu.cn/api/courses/${courseId}`
-    )
-    if (!response.ok) {
-      console.error("XZZDPRO: 获取课程数据失败", response.status)
-      return null
-    }
-    return await response.json()
-  } catch (error) {
-    console.error("XZZDPRO: 获取课程数据时出错", error)
-    return null
-  }
+  return (await fetchCourseDetailShared(courseId)) as CourseData | null
 }
 
 /** Course name for the page heading. */

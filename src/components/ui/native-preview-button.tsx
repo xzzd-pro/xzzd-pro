@@ -1,7 +1,7 @@
-import { Eye, Loader2 } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { Eye, Loader2 } from "@/components/ui/icons"
 import { fetchNativePreviewUrl } from "@/lib/native-preview"
 
 /**

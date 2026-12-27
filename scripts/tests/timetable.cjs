@@ -48,6 +48,7 @@ function harness(finalResponse) {
   })
   const cache = load("src/background/timetable-cache.ts")
   const sender = load("src/background/sender.ts")
+  const calendar = load("src/lib/zju-calendar.ts")
   const saved = new Map()
   const storage = {
     get: async (key) => saved.get(key),
@@ -62,14 +63,16 @@ function harness(finalResponse) {
           ? cache
           : name === "../sender"
             ? sender
-            : name === "@/lib/storage"
-              ? { storage }
-              : access,
+            : name === "@/lib/zju-calendar"
+              ? calendar
+              : name === "@/lib/storage"
+                ? { storage }
+                : access,
       console: { log() {}, warn() {}, error: (...args) => errors.push(args) }
     },
-    "\nexport { requestTimetable, getTimetableResponse }; export function setFetch(f: any) { fetchTimetable = f; }"
+    "\nexport { requestTimetable, getTimetableResponse, parseContextFromTimetableIndex, getCacheTermKey, withZdbkSessionLock }; export function setFetch(f: any) { fetchTimetable = f; }"
   )
-  return { access, backend, calls, errors }
+  return { access, backend, cache, calendar, calls, errors, saved }
 }
 
 test("901 is a recoverable access failure, without an unsupported VPN diagnosis", async () => {
@@ -332,4 +335,107 @@ test("force refreshes a recent copy; other students, terms and old copies are ig
       JSON.stringify(options)
     )
   }
+})
+
+test("SWR cache-only mode returns miss, fresh, or needsRefresh without network; auto + force coalesce into one refresh", async () => {
+  const h = harness(null)
+  let resolveFetch
+  let attempts = 0
+  h.backend.setFetch(() => {
+    attempts++
+    return new Promise((r) => {
+      resolveFetch = r
+    })
+  })
+
+  // 1. Cold start cache-only -> miss, zero network calls
+  let reply
+  await h.backend.default(
+    { body: { studentId: "123", mode: "cache-only" } },
+    { send: (v) => (reply = v) }
+  )
+  assert.deepEqual({ ...reply }, { status: "miss" })
+  assert.equal(attempts, 0)
+
+  // 2. Concurrent auto + force refresh share a single in-flight fetch!
+  const replies = []
+  const autoReq = h.backend.default(
+    { body: { studentId: "123", mode: "auto" } },
+    { send: (v) => replies.push(v) }
+  )
+  const forceReq = h.backend.default(
+    { body: { studentId: "123", force: true, mode: "refresh" } },
+    { send: (v) => replies.push(v) }
+  )
+  await new Promise((r) => setImmediate(r))
+  assert.equal(attempts, 1)
+  resolveFetch({ kbList: [{ kcb: "高等数学" }] })
+  await Promise.all([autoReq, forceReq])
+  assert.equal(replies.length, 2)
+  assert.equal(replies[0].status, "ok")
+  assert.equal(replies[1].status, "ok")
+
+  // 3. Subsequent cache-only hits fresh copy (needsRefresh: false)
+  await h.backend.default(
+    { body: { studentId: "123", mode: "cache-only" } },
+    { send: (v) => (reply = v) }
+  )
+  assert.equal(reply.status, "ok")
+  assert.equal(reply.needsRefresh, false)
+  assert.equal(reply.data.kbList[0].kcb, "高等数学")
+
+  // 4. Stale copy (>12h) returns needsRefresh: true via cache-only
+  const termKey = h.backend.getCacheTermKey()
+  const v2Key = h.cache.getTimetableCacheKey("123", termKey)
+  const stored = h.saved.get(v2Key)
+  h.saved.set(v2Key, { ...stored, savedAt: Date.now() - 24 * HOUR })
+  await h.backend.default(
+    { body: { studentId: "123", mode: "cache-only" } },
+    { send: (v) => (reply = v) }
+  )
+  assert.equal(reply.status, "ok")
+  assert.equal(reply.needsRefresh, true)
+  assert.equal(attempts, 1)
+
+  // 5. Another student's cache is isolated under v2 keys
+  await h.backend.default(
+    { body: { studentId: "456", mode: "cache-only" } },
+    { send: (v) => (reply = v) }
+  )
+  assert.deepEqual({ ...reply }, { status: "miss" })
+})
+
+test("parseContextFromTimetableIndex prefers matching long-term option over unrelated default", () => {
+  const h = harness(null)
+  const html = `
+    <select id="xnm">
+      <option value="2025-2026" selected>2025-2026</option>
+      <option value="2026-2027">2026-2027</option>
+    </select>
+    <select id="xqm">
+      <option value="1|秋冬" selected>秋冬</option>
+      <option value="2|春夏">春夏</option>
+    </select>
+  `
+  const resolved = h.backend.parseContextFromTimetableIndex(html, {
+    xnm: "2026-2027",
+    xqm: "2|春夏",
+    xqmmc: "春夏"
+  })
+  assert.deepEqual(
+    { ...resolved },
+    { xnm: "2026-2027", xqm: "2|春夏", xqmmc: "春夏" }
+  )
+})
+
+test("withZdbkSessionLock recovers cleanly after a rejected task", async () => {
+  const h = harness(null)
+  await assert.rejects(
+    h.backend.withZdbkSessionLock(async () => {
+      throw new Error("transient failure")
+    }),
+    /transient failure/
+  )
+  const recovered = await h.backend.withZdbkSessionLock(async () => "ok")
+  assert.equal(recovered, "ok")
 })

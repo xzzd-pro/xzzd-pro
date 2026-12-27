@@ -1,3 +1,4 @@
+import { recordActivityTypes } from "@/shared/api/cache"
 import type { CoursewareActivity, CoursewareApiResponse } from "@/types"
 
 function buildCoursewareListUrl(courseId: string): string {
@@ -30,7 +31,14 @@ export async function fetchCoursewares(
     }
 
     const data: CoursewareApiResponse = await response.json()
-    return data.activities || []
+    const activities = data.activities || []
+    if (activities.length > 0) {
+      void recordActivityTypes(
+        courseId,
+        activities.map((a) => ({ activityId: a.id, type: "courseware" }))
+      )
+    }
+    return activities
   } catch (error) {
     console.error("XZZDPRO: failed to fetch coursewares", error)
     return null

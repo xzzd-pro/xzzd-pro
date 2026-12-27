@@ -1,3 +1,5 @@
+import { escapeHtml } from "@/lib/html"
+
 import type { Flashcard, FlashcardData } from "../types/flashcard"
 import { normalizeMathDelimiters } from "../utils/math-utils"
 
@@ -41,15 +43,6 @@ const FLASHCARD_PACK_STORAGE_KEY = "xzzdpro:flashcard-pack-store:v1"
 const FLASHCARD_ARCHIVED_SESSIONS_KEY = "xzzdpro:flashcard-archived-sessions:v1"
 
 const clampText = (text: string): string => text ?? ""
-
-function escapeHtml(text: string): string {
-  return clampText(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
-}
 
 function formatMultiline(text: string): string {
   return escapeHtml(text).replace(/\n/g, "<br>")

@@ -1,9 +1,9 @@
-import { Check } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { AllCourse, CourseStatus } from "@/components/ui/course-list"
+import { Check } from "@/components/ui/icons"
 
 import {
   collectCourseSemesters,
@@ -54,8 +54,14 @@ export function CoursePage({
     number,
     Set<string>
   > | null>(null)
+  const [statusLoading, setStatusLoading] = React.useState(false)
+  const [statusRequested, setStatusRequested] = React.useState(false)
   const [statusWarning, setStatusWarning] = React.useState("")
   const [statusAttempt, setStatusAttempt] = React.useState(0)
+
+  const requestStatuses = React.useCallback(() => {
+    setStatusRequested(true)
+  }, [])
 
   // Semesters come with the course list, so the filter is ready as soon as
   // the courses are.
@@ -88,21 +94,42 @@ export function CoursePage({
     setCatalogCourses(courses)
   }, [loading, error, courses, catalogCourses])
 
+  // Defer the 3 status-catalog requests until user interacts with status filters
+  // or after the browser is idle so first-screen course rendering uses 1 request instead of 4.
   React.useEffect(() => {
-    if (catalogCourses === null) return
+    if (catalogCourses === null || statusRequested) return
+    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+      const id = (window as any).requestIdleCallback(
+        () => setStatusRequested(true),
+        { timeout: 1500 }
+      )
+      return () => (window as any).cancelIdleCallback?.(id)
+    }
+    const timer = setTimeout(() => setStatusRequested(true), 1000)
+    return () => clearTimeout(timer)
+  }, [catalogCourses, statusRequested])
+
+  React.useEffect(() => {
+    if (catalogCourses === null || !statusRequested) return
     const controller = new AbortController()
     setStatusWarning("")
+    setStatusLoading(true)
     setCourseStatuses(null)
     void collectCourseStatuses()
       .then((statuses) => {
-        if (!controller.signal.aborted) setCourseStatuses(statuses)
+        if (!controller.signal.aborted) {
+          setCourseStatuses(statuses)
+          setStatusLoading(false)
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
           setStatusWarning("课程状态加载失败，状态筛选暂不可用。")
+          setStatusLoading(false)
+        }
       })
     return () => controller.abort()
-  }, [catalogCourses, statusAttempt])
+  }, [catalogCourses, statusRequested, statusAttempt])
 
   const apply = (next: CourseFilters) => setFilters(next)
   const visibleCourses = filterCourses(
@@ -187,9 +214,11 @@ export function CoursePage({
             <div
               className="course-filter-group flex shrink-0 items-center gap-2"
               role="group"
-              aria-label="课程状态">
+              aria-label="课程状态"
+              onMouseEnter={requestStatuses}
+              onFocus={requestStatuses}>
               <span className="mr-1 shrink-0 whitespace-nowrap text-sm text-muted-foreground">
-                状态
+                状态{statusLoading ? "…" : ""}
               </span>
               <button
                 type="button"

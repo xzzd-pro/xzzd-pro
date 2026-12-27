@@ -45,42 +45,59 @@ export function createMyCoursesPayload(
   }
 }
 
+const inflightMyCourses = new Map<string, Promise<Response>>()
+
 /**
  * Requests the course list, moving to the next known endpoint when one returns 404 or fails to connect.
- * @param payload Request body from createMyCoursesPayload.
- * @returns The first response that is not a 404; the last endpoint's response is returned as is.
- * @throws The last network error if no endpoint responds.
+ * Deduplicates concurrent identical requests within the same page via `Response.clone()`.
  */
 export async function fetchMyCoursesResponse(
   payload: MyCoursesPayload
 ): Promise<Response> {
-  let lastError: unknown
-
-  for (const url of MY_COURSES_URLS) {
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        credentials: "include",
-        body: JSON.stringify(payload)
-      })
-
-      if (
-        response.status === 404 &&
-        url !== MY_COURSES_URLS[MY_COURSES_URLS.length - 1]
-      ) {
-        continue
-      }
-
-      return response
-    } catch (error) {
-      lastError = error
-    }
+  const body = JSON.stringify(payload)
+  const existing = inflightMyCourses.get(body)
+  if (existing) {
+    const shared = await existing
+    return typeof shared.clone === "function" ? shared.clone() : shared
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Failed to fetch my-courses")
+  const request = (async (): Promise<Response> => {
+    let lastError: unknown
+
+    for (const url of MY_COURSES_URLS) {
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          credentials: "include",
+          body
+        })
+
+        if (
+          response.status === 404 &&
+          url !== MY_COURSES_URLS[MY_COURSES_URLS.length - 1]
+        ) {
+          continue
+        }
+
+        return response
+      } catch (error) {
+        lastError = error
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Failed to fetch my-courses")
+  })().finally(() => {
+    if (inflightMyCourses.get(body) === request) {
+      inflightMyCourses.delete(body)
+    }
+  })
+
+  inflightMyCourses.set(body, request)
+  const response = await request
+  return typeof response.clone === "function" ? response.clone() : response
 }

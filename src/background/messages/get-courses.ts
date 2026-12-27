@@ -1,6 +1,7 @@
 import type { PlasmoMessaging } from "@plasmohq/messaging"
 
 import { storage } from "@/lib/storage"
+import { getActiveLongTermForQuery, type LongTerm } from "@/lib/zju-calendar"
 
 import { isAllowedMessageSender } from "../sender"
 import {
@@ -9,7 +10,8 @@ import {
   TimetableRequestError
 } from "../timetable-access"
 import {
-  getCachedTimetable,
+  readCachedTimetable,
+  saveCachedTimetable,
   type FreshTimetableResult,
   type TimetableResult
 } from "../timetable-cache"
@@ -19,14 +21,14 @@ const DEFAULT_GNMKDM = "N253508"
 const DEFAULT_STUDENT_ID = "" // Removed for privacy
 const DEFAULT_SHOW_COUNT = "15"
 
-/** Primary ZDBK term code for each term label used by the timetable selector. */
-const TERM_CODE_MAP: Record<string, string> = {
-  秋: "1",
-  冬: "2",
-  春: "2",
-  夏: "4",
-  秋冬: "1",
-  春夏: "3"
+/**
+ * Verified ZDBK long-term query codes.
+ * Prefer the real `<option value>` parsed from ZDBK's timetable index HTML;
+ * these candidates serve only as fallbacks when HTML parsing fails or retries are needed.
+ */
+const LONG_TERM_XQM_CANDIDATES: Record<LongTerm, string[]> = {
+  秋冬: ["1|秋冬", "3", "1"],
+  春夏: ["2|春夏", "12", "2"]
 }
 
 type QueryContext = {
@@ -34,6 +36,8 @@ type QueryContext = {
   xqm: string
   xqmmc: string
 }
+
+type RequestMode = "auto" | "cache-only" | "refresh"
 
 const YEAR_FIELD_ALIASES = [
   "xnm",
@@ -98,12 +102,12 @@ function getValuesByAliasKeys(
 
 function getExpectedTermCodes(termName: string): string[] {
   const codeMap: Record<string, string[]> = {
-    秋: ["1"],
-    冬: ["2"],
-    春: ["2", "3"],
-    夏: ["4"],
-    秋冬: ["1", "2"],
-    春夏: ["2", "3", "4"]
+    秋冬: ["1", "3"],
+    秋: ["1", "3"],
+    冬: ["1", "3"],
+    春夏: ["2", "12"],
+    春: ["2", "12"],
+    夏: ["2", "12"]
   }
   return codeMap[termName] || []
 }
@@ -111,7 +115,11 @@ function getExpectedTermCodes(termName: string): string[] {
 function getExpectedTermNames(termName: string): string[] {
   const nameMap: Record<string, string[]> = {
     秋冬: ["秋冬", "秋", "冬"],
-    春夏: ["春夏", "春", "夏"]
+    秋: ["秋", "秋冬"],
+    冬: ["冬", "秋冬"],
+    春夏: ["春夏", "春", "夏"],
+    春: ["春", "春夏"],
+    夏: ["夏", "春夏"]
   }
   return nameMap[termName] || [termName]
 }
@@ -173,9 +181,6 @@ function collectContextCandidates(target: Record<string, any>) {
 
 /**
  * Checks whether the year and term reported by a timetable response match the term that was requested.
- * @param payload Raw timetable response.
- * @param context Requested academic year and term.
- * @returns The response's year/term candidates, whether it has any, and whether they match. Missing metadata counts as a match.
  */
 function getPayloadContextMatchStatus(payload: any, context: QueryContext) {
   const expectedYear = normalizeText(context.xnm)
@@ -222,10 +227,8 @@ function getPayloadContextMatchStatus(payload: any, context: QueryContext) {
 }
 
 /**
- * Drops timetable rows that belong to another year or term, since the academic system sometimes returns stale data.
- * @param payload Raw timetable response.
- * @param context Requested academic year and term.
- * @returns The response with only matching rows. Rows without year/term metadata are kept only if the response itself confirms the requested term.
+ * Drops timetable rows that belong to another year or long term, since the
+ * academic system sometimes returns stale cross-term data.
  */
 function filterKbListByContext(payload: any, context: QueryContext) {
   const kbList = toArrayIfPossible(payload?.kbList)
@@ -301,8 +304,6 @@ function filterKbListByContext(payload: any, context: QueryContext) {
     return yearOk && termOk
   })
 
-  // If server returns course rows but provides no year/term metadata at all,
-  // prefer safety: do not accept potentially stale cross-term data.
   if (filtered.length > 0 && metadataHitCount === 0 && !payloadHasMetadata) {
     console.warn(
       "XZZDPRO: Rejecting kbList because term metadata is unverifiable"
@@ -313,7 +314,6 @@ function filterKbListByContext(payload: any, context: QueryContext) {
     }
   }
 
-  // Only allow row metadata fallback when the payload itself confirms the context.
   if (filtered.length === 0) {
     if (metadataHitCount === 0) {
       console.warn(
@@ -365,7 +365,6 @@ function normalizeXnmVariants(xnm: string): string[] {
   }
 
   // Keep full academic year as the primary signal.
-  // Avoid degrading "2025-2026" into "2025", which may map to ambiguous/older data.
   if (/^\d{4}$/.test(xnm)) {
     set.add(`${xnm}-${Number(xnm) + 1}`)
   }
@@ -375,8 +374,13 @@ function normalizeXnmVariants(xnm: string): string[] {
 
 function getXqmVariants(xqm: string, xqmmc: string): QueryContext[] {
   const termText = (xqmmc || xqm.split("|")[1] || "").trim()
+  const longTerm: LongTerm | null =
+    termText.includes("春") || termText.includes("夏")
+      ? "春夏"
+      : termText.includes("秋") || termText.includes("冬")
+        ? "秋冬"
+        : null
 
-  const code = TERM_CODE_MAP[termText] || ""
   const set = new Set<string>()
   const result: QueryContext[] = []
 
@@ -392,56 +396,34 @@ function getXqmVariants(xqm: string, xqmmc: string): QueryContext[] {
   }
 
   push(xqm, xqmmc)
-  if (termText) {
-    push(`1|${termText}`, termText)
+  if (longTerm) {
+    for (const candidate of LONG_TERM_XQM_CANDIDATES[longTerm]) {
+      push(candidate, longTerm)
+    }
+    push(longTerm, longTerm)
+  } else if (termText) {
     push(termText, termText)
-  }
-  if (code) {
-    push(code, termText)
-    push(`${code}|${termText}`, termText)
-    push(`1|${termText}`, termText)
   }
 
   return result
 }
 
-function getTermContext() {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = now.getMonth() + 1 // 1-12
-
-  let xnm = ""
-  let termName = ""
-
-  // Fallback only. Prefer the selected context from ZDBK timetable page.
-
-  // Academic Year Calculation
-  // If we are in Aug-Dec, academic year starts this year.
-  // If we are in Jan-Jul, academic year started last year.
-
-  let startYear = year
-  if (month < 8) {
-    startYear = year - 1
+/**
+ * Resolves the long-term ("秋冬" | "春夏") query context using the ZJU academic calendar.
+ * Individual mini-term filtering happens in the home page via `filterTodayCourses`.
+ */
+function getTermContext(now: Date = new Date()): QueryContext {
+  const { academicYear, longTerm } = getActiveLongTermForQuery(now)
+  return {
+    xnm: academicYear,
+    xqm: LONG_TERM_XQM_CANDIDATES[longTerm][0],
+    xqmmc: longTerm
   }
-  xnm = `${startYear}-${startYear + 1}`
+}
 
-  // Match the ZDBK selector labels used by the timetable page.
-  if (month >= 9 && month <= 11) {
-    termName = month === 11 ? "冬" : "秋"
-  } else if (month === 12 || month === 1) {
-    termName = "冬"
-  } else if (month >= 2 && month <= 5) {
-    termName = "春"
-  } else if (month >= 6 && month <= 7) {
-    termName = "夏"
-  } else {
-    termName = "秋"
-  }
-
-  const termCode = TERM_CODE_MAP[termName] || "1"
-  const xqm = `${termCode}|${termName}`
-  const xqmmc = termName
-  return { xnm, xqm, xqmmc }
+function getCacheTermKey(now: Date = new Date()): string {
+  const { academicYear, longTerm } = getActiveLongTermForQuery(now)
+  return `${academicYear}|${longTerm}`
 }
 
 function buildForm(studentId: string, context?: QueryContext): URLSearchParams {
@@ -499,7 +481,13 @@ function getAttributeValue(tag: string, attribute: string): string {
   return match ? decodeHtmlText(match[1]).trim() : ""
 }
 
-function getSelectedOptionFromSelect(html: string, fieldName: string) {
+interface SelectOption {
+  value: string
+  label: string
+  selected: boolean
+}
+
+function getOptionsFromSelect(html: string, fieldName: string): SelectOption[] {
   const selectRegex = /<select\b[^>]*>[\s\S]*?<\/select>/gi
   let selectMatch: RegExpExecArray | null
 
@@ -513,24 +501,47 @@ function getSelectedOptionFromSelect(html: string, fieldName: string) {
     const optionMatches = Array.from(
       selectHtml.matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)
     )
-    const selected =
-      optionMatches.find((option) => /\sselected(?:\s|=|>)/i.test(option[1])) ||
-      optionMatches[0]
-
-    if (!selected) return null
-
-    return {
-      value: getAttributeValue(selected[0], "value"),
-      label: stripTags(selected[2])
-    }
+    return optionMatches.map((option) => ({
+      value: getAttributeValue(option[0], "value"),
+      label: stripTags(option[2]),
+      selected: /\sselected(?:\s|=|>)/i.test(option[1])
+    }))
   }
 
-  return null
+  return []
 }
 
-function parseContextFromTimetableIndex(html: string): QueryContext | null {
-  const yearOption = getSelectedOptionFromSelect(html, "xnm")
-  const termOption = getSelectedOptionFromSelect(html, "xqm")
+function parseContextFromTimetableIndex(
+  html: string,
+  preferred?: QueryContext
+): QueryContext | null {
+  const yearOptions = getOptionsFromSelect(html, "xnm")
+  const termOptions = getOptionsFromSelect(html, "xqm")
+
+  const preferredYear = preferred?.xnm || ""
+  const preferredStartYear = preferredYear.split("-")[0] || ""
+  const yearOption =
+    yearOptions.find(
+      (o) =>
+        preferredYear &&
+        (o.value === preferredYear ||
+          o.label === preferredYear ||
+          (preferredStartYear && o.value === preferredStartYear))
+    ) ||
+    yearOptions.find((o) => o.selected) ||
+    yearOptions[0]
+
+  const preferredTerm = preferred?.xqmmc || ""
+  const termOption =
+    termOptions.find(
+      (o) =>
+        preferredTerm &&
+        (o.label === preferredTerm ||
+          o.value.includes(preferredTerm) ||
+          o.label.includes(preferredTerm))
+    ) ||
+    termOptions.find((o) => o.selected) ||
+    termOptions[0]
 
   const xnm = yearOption?.value || yearOption?.label || ""
   const xqmValue = termOption?.value || ""
@@ -582,7 +593,8 @@ async function requestTimetable(form: URLSearchParams, queryUrl: string) {
 }
 
 async function initTimetablePageContext(
-  su: string
+  su: string,
+  preferred: QueryContext
 ): Promise<QueryContext | null> {
   const indexUrl = `https://zdbk.zju.edu.cn/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=${encodeURIComponent(DEFAULT_GNMKDM)}&layout=default&su=${encodeURIComponent(su)}`
   console.log("XZZDPRO: Initializing timetable index context:", indexUrl)
@@ -605,8 +617,8 @@ async function initTimetablePageContext(
     return null
   }
   const indexHtml = await indexRes.text()
-  const context = parseContextFromTimetableIndex(indexHtml)
-  console.log("XZZDPRO: Timetable index selected context:", context)
+  const context = parseContextFromTimetableIndex(indexHtml, preferred)
+  console.log("XZZDPRO: Timetable index resolved context:", context)
   return context
 }
 
@@ -624,68 +636,88 @@ async function applyTermContext(su: string, context: QueryContext) {
   checkTimetableResponse(setContextRes)
 }
 
+// Serialize ZDBK session context switches (`cxSfkc.html`) across distinct requests.
+let zdbkSessionLock: Promise<void> = Promise.resolve()
+
+async function withZdbkSessionLock<T>(task: () => Promise<T>): Promise<T> {
+  const previous = zdbkSessionLock
+  let release!: () => void
+  zdbkSessionLock = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await previous
+  try {
+    return await task()
+  } finally {
+    release()
+  }
+}
+
 /**
- * Fetches the timetable for the current term: sets the term on the academic system, requests the timetable, and retries with alternate year/term formats if the result is empty.
- * @param studentId Student id; falls back to a default when invalid.
- * @returns The timetable response filtered to the requested term.
+ * Fetches the full long-term timetable for the current academic year & long term.
  */
 async function fetchTimetable(studentId: string) {
-  console.log("XZZDPRO: Starting fetchTimetable...")
-  const su = sanitizeStudentId(studentId) || DEFAULT_STUDENT_ID
+  return withZdbkSessionLock(async () => {
+    console.log("XZZDPRO: Starting fetchTimetable...")
+    const su = sanitizeStudentId(studentId) || DEFAULT_STUDENT_ID
+    const preferredContext = getTermContext()
 
-  // Step 1: Initialize index page context, then set term context.
-  const indexContext = await initTimetablePageContext(su)
-  const strictContext = indexContext || getTermContext()
-  console.log("XZZDPRO: Final timetable query context:", strictContext)
-  console.log(
-    `XZZDPRO: Setting context to Year ${strictContext.xnm}, Term ${strictContext.xqm}`
-  )
-  await applyTermContext(su, strictContext)
+    // Step 1: Initialize index page context (preferring real `<option value>` matching our target long term).
+    const indexContext = await initTimetablePageContext(su, preferredContext)
+    const strictContext = indexContext || preferredContext
+    console.log("XZZDPRO: Final timetable query context:", strictContext)
+    await applyTermContext(su, strictContext)
 
-  // Step 2: Get Data (cxXsKb)
-  const queryUrl = `${API_URL}?gnmkdm=${encodeURIComponent(DEFAULT_GNMKDM)}&layout=default&su=${encodeURIComponent(su)}`
-  const primaryForm = buildForm(su, strictContext)
-  const primaryRawData = await requestTimetable(primaryForm, queryUrl)
-  const primaryData = filterKbListByContext(primaryRawData, strictContext)
+    // Step 2: Get Data (cxXsKb)
+    const queryUrl = `${API_URL}?gnmkdm=${encodeURIComponent(DEFAULT_GNMKDM)}&layout=default&su=${encodeURIComponent(su)}`
+    const primaryForm = buildForm(su, strictContext)
+    const primaryRawData = await requestTimetable(primaryForm, queryUrl)
+    const primaryData = filterKbListByContext(primaryRawData, strictContext)
+    let sawContextMismatch =
+      getKbListLength(primaryRawData) > 0 && getKbListLength(primaryData) === 0
 
-  // If empty timetable, retry with alternate xnm/xqm formats.
-  if (primaryData && getKbListLength(primaryData) === 0) {
-    const xnmVariants = normalizeXnmVariants(
-      String(primaryData?.xnm || strictContext.xnm)
-    )
-    const xqmVariants = getXqmVariants(
-      String(primaryData?.xqm || strictContext.xqm),
-      String(primaryData?.xqmmc || strictContext.xqmmc)
-    )
-    console.log("XZZDPRO: Retry variants:", { xnmVariants, xqmVariants })
+    // If empty timetable, retry with alternate xnm/xqm long-term formats.
+    if (primaryData && getKbListLength(primaryData) === 0) {
+      const xnmVariants = normalizeXnmVariants(
+        String(primaryData?.xnm || strictContext.xnm)
+      )
+      const xqmVariants = getXqmVariants(
+        String(primaryData?.xqm || strictContext.xqm),
+        String(primaryData?.xqmmc || strictContext.xqmmc)
+      )
+      console.log("XZZDPRO: Retry variants:", { xnmVariants, xqmVariants })
 
-    for (const xnm of xnmVariants) {
-      for (const xqmCtx of xqmVariants) {
-        const retryCtx: QueryContext = {
-          xnm,
-          xqm: xqmCtx.xqm,
-          xqmmc: xqmCtx.xqmmc
-        }
-        await applyTermContext(su, retryCtx)
-        const retryForm = buildForm(su, retryCtx)
-        console.log("XZZDPRO: Retry timetable with context:", retryCtx)
-        const retryRawData = await requestTimetable(retryForm, queryUrl)
-        const retryData = filterKbListByContext(retryRawData, strictContext)
-        console.log("XZZDPRO: Retry result summary:", {
-          retryCtx,
-          rawKbListLength: getKbListLength(retryRawData),
-          filteredKbListLength: getKbListLength(retryData),
-          rawXnm: retryRawData?.xnm,
-          rawXqm: retryRawData?.xqm
-        })
-        if (retryData && getKbListLength(retryData) > 0) {
-          return retryData
+      for (const xnm of xnmVariants) {
+        for (const xqmCtx of xqmVariants) {
+          const retryCtx: QueryContext = {
+            xnm,
+            xqm: xqmCtx.xqm,
+            xqmmc: xqmCtx.xqmmc
+          }
+          await applyTermContext(su, retryCtx)
+          const retryForm = buildForm(su, retryCtx)
+          console.log("XZZDPRO: Retry timetable with context:", retryCtx)
+          const retryRawData = await requestTimetable(retryForm, queryUrl)
+          const retryData = filterKbListByContext(retryRawData, strictContext)
+          if (retryData && getKbListLength(retryData) > 0) {
+            return retryData
+          }
+          if (getKbListLength(retryRawData) > 0) {
+            sawContextMismatch = true
+          }
         }
       }
     }
-  }
 
-  return primaryData
+    if (sawContextMismatch) {
+      throw new TimetableRequestError(
+        "教务系统返回的学期与当前学期不匹配，请稍后重试。",
+        "invalid_response"
+      )
+    }
+
+    return primaryData
+  })
 }
 
 async function getTimetableResponse(
@@ -726,11 +758,69 @@ async function getTimetableResponse(
   }
 }
 
-const pendingRequests = new Map<string, Promise<TimetableResult>>()
+// Coalesce real network refreshes per (studentId, academicYear|longTerm), regardless of `force`.
+const pendingRefreshes = new Map<string, Promise<TimetableResult>>()
+
+function refreshTimetableOnce(
+  studentId: string,
+  termKey: string
+): Promise<TimetableResult> {
+  const requestKey = `${studentId}|${termKey}`
+  const existing = pendingRefreshes.get(requestKey)
+  if (existing) return existing
+
+  const task = (async (): Promise<TimetableResult> => {
+    const fallbackCached = await readCachedTimetable({
+      studentId,
+      term: termKey,
+      store: storage
+    })
+    const fresh = await getTimetableResponse(studentId)
+    if (fresh.status === "ok") {
+      const savedAt = await saveCachedTimetable({
+        studentId,
+        term: termKey,
+        data: fresh.data,
+        store: storage
+      })
+      return { status: "ok", data: fresh.data, savedAt }
+    }
+    if (fallbackCached.status === "ok") {
+      return {
+        status: "ok",
+        data: fallbackCached.data,
+        savedAt: fallbackCached.savedAt,
+        stale: fresh.status
+      }
+    }
+    return fresh
+  })().finally(() => {
+    if (pendingRefreshes.get(requestKey) === task) {
+      pendingRefreshes.delete(requestKey)
+    }
+  })
+
+  pendingRefreshes.set(requestKey, task)
+  return task
+}
+
+function resolveRequestMode(body: any): RequestMode {
+  if (
+    body?.mode === "cache-only" ||
+    body?.mode === "refresh" ||
+    body?.mode === "auto"
+  ) {
+    return body.mode
+  }
+  return body?.force === true ? "refresh" : "auto"
+}
+
 /**
- * Returns the student's timetable, from a recent cached copy when possible.
- * Request body: `{ studentId, force? }`; `force` skips the 12-hour reuse of the
- * cached copy. Concurrent requests for the same student share one fetch.
+ * Returns the student's long-term timetable with SWR support.
+ * Request body: `{ studentId, force?, mode?: "auto" | "cache-only" | "refresh" }`.
+ * - `cache-only`: reads usable cache immediately without waiting for or triggering network fetches.
+ * - `auto`: returns fresh cache (<12h) immediately, otherwise coalesces a network refresh.
+ * - `refresh` (or `force: true`): skips the fresh window and coalesces a network refresh.
  */
 const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
   if (!isAllowedMessageSender(req)) {
@@ -740,22 +830,38 @@ const handler: PlasmoMessaging.MessageHandler = async (req, res) => {
     })
     return
   }
+
   const studentId = sanitizeStudentId(req.body?.studentId)
-  const force = req.body?.force === true
-  const key = `${studentId}|${force}`
-  let pending = pendingRequests.get(key)
-  if (!pending) {
-    const term = getTermContext()
-    pending = getCachedTimetable({
+  const mode = resolveRequestMode(req.body)
+  const termKey = getCacheTermKey()
+
+  if (mode === "cache-only") {
+    const cached = await readCachedTimetable({
       studentId,
-      term: `${term.xnm}|${term.xqm}`,
-      fetchFresh: () => getTimetableResponse(studentId),
-      store: storage,
-      force
-    }).finally(() => pendingRequests.delete(key))
-    pendingRequests.set(key, pending)
+      term: termKey,
+      store: storage
+    })
+    res.send(cached)
+    return
   }
-  res.send(await pending)
+
+  if (mode === "auto") {
+    const cached = await readCachedTimetable({
+      studentId,
+      term: termKey,
+      store: storage
+    })
+    if (cached.status === "ok" && !cached.needsRefresh) {
+      res.send({
+        status: "ok",
+        data: cached.data,
+        savedAt: cached.savedAt
+      })
+      return
+    }
+  }
+
+  res.send(await refreshTimetableOnce(studentId, termKey))
 }
 
 export default handler

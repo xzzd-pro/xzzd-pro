@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react"
 import * as React from "react"
 
 import { Badge } from "@/components/ui/badge"
@@ -8,8 +7,10 @@ import {
   CollapsibleContent,
   CollapsibleTrigger
 } from "@/components/ui/collapsible"
+import { ChevronDown } from "@/components/ui/icons"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { recordActivityTypes } from "@/shared/api/cache"
 import { getUserId } from "@/shared/course-detail/course-detail-helpers"
 import type {
   HomeworkActivity,
@@ -32,7 +33,14 @@ async function fetchHomeworkList(
     if (!response.ok) return []
 
     const data: HomeworkApiResponse = await response.json()
-    return data.homework_activities || []
+    const activities = data.homework_activities || []
+    if (activities.length > 0) {
+      void recordActivityTypes(
+        courseId,
+        activities.map((hw) => ({ activityId: hw.id, type: "homework" }))
+      )
+    }
+    return activities
   } catch (error) {
     console.error("XZZDPRO: failed to fetch homework list", error)
     return []
@@ -253,7 +261,12 @@ export function HomeworkPanel({ courseId }: HomeworkPanelProps) {
       setError(null)
 
       try {
-        const uid = await getUserId()
+        // Run userId lookup, homework list, and homework scores completely in parallel.
+        const [uid, homeworkList, homeworkScores] = await Promise.all([
+          getUserId(),
+          fetchHomeworkList(courseId),
+          fetchHomeworkScores(courseId)
+        ])
         if (!uid) {
           setError("\u65e0\u6cd5\u83b7\u53d6\u7528\u6237\u4fe1\u606f")
           return
@@ -261,10 +274,6 @@ export function HomeworkPanel({ courseId }: HomeworkPanelProps) {
 
         setUserId(uid)
 
-        const [homeworkList, homeworkScores] = await Promise.all([
-          fetchHomeworkList(courseId),
-          fetchHomeworkScores(courseId)
-        ])
         const processed = processHomeworks(
           homeworkList,
           homeworkScores,

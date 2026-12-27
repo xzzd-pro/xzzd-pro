@@ -294,15 +294,23 @@ export async function preloadSelectedMaterial(
 }
 
 /**
- * Loads settings and courses, binds the settings, chat and sidebar handlers, and opens the course from the URL if given.
+ * Loads settings, courses, and (when ?courseId=X is present) chat history in parallel,
+ * binds handlers, and opens the initial course without serial network waterfalls.
  */
 export async function initAssistant(): Promise<void> {
   try {
-    currentSettings = await loadSettings()
-    courses = await fetchAllCourses()
+    const initialCourseId = getInitialCourseIdFromUrl()
+
+    // Start settings, course list, and initial chat history simultaneously.
+    const settingsPromise = loadSettings()
+    const coursesPromise = fetchAllCourses()
+    const initialHistoryPromise = initialCourseId
+      ? loadChatHistory(initialCourseId).catch(() => null)
+      : Promise.resolve(null)
+
+    currentSettings = await settingsPromise
 
     bindSidebarCourseSelection()
-
     setupSettingsHandlers(
       () => currentSettings,
       (settings) => {
@@ -311,9 +319,14 @@ export async function initAssistant(): Promise<void> {
     )
     setupChatHandlers()
 
-    const initialCourseId = getInitialCourseIdFromUrl()
+    const [fetchedCourses, preloadedSession] = await Promise.all([
+      coursesPromise,
+      initialHistoryPromise
+    ])
+    courses = fetchedCourses
+
     if (initialCourseId) {
-      await switchCourse(initialCourseId)
+      await switchCourse(initialCourseId, preloadedSession)
     }
   } catch (error) {
     console.error("XZZDPRO: Failed to init assistant", error)
@@ -325,8 +338,12 @@ let switchCourseGeneration = 0
 /**
  * Makes a course active: updates the URL and sidebar, clears selected materials, and loads that course's chat history.
  * @param courseId Id of the course to open; does nothing if it is already active or unknown.
+ * @param preloadedSession Optional pre-fetched chat session to avoid an extra storage round-trip.
  */
-export async function switchCourse(courseId: string): Promise<void> {
+export async function switchCourse(
+  courseId: string,
+  preloadedSession?: Awaited<ReturnType<typeof loadChatHistory>>
+): Promise<void> {
   if (!isValidCourseId(courseId) || currentCourseId === courseId) return
 
   const course = courses.find((c) => String(c.id) === courseId)
@@ -373,7 +390,10 @@ export async function switchCourse(courseId: string): Promise<void> {
   if (flashcardSendBtn) flashcardSendBtn.disabled = false
   if (mindmapSendBtn) mindmapSendBtn.disabled = false
 
-  const session = await loadChatHistory(courseId)
+  const session =
+    preloadedSession !== undefined
+      ? preloadedSession
+      : await loadChatHistory(courseId)
   if (generation !== switchCourseGeneration || currentCourseId !== courseId) {
     return
   }
